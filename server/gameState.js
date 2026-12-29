@@ -1,21 +1,38 @@
 // server/gameState.js
 const { ROLES, EVIL_ROLE_IDS, GOOD_ROLE_IDS } = require("./roles");
 
+// Roles "locos" que desbalancean partidas pequenas: solo entran con 10+ jugadores.
+const CRAZY_GOOD_ROLE_IDS = ["jester", "king", "lycan"];
+const EVIL_KILLER_IDS = ["werewolf", "alpha_wolf"];
+
 function buildRolePool(nPlayers, evilRatio = 0.3) {
   const nEvil = Math.max(1, Math.round(nPlayers * evilRatio));
   const nGood = nPlayers - nEvil;
 
-  const evilPool = shuffle([...EVIL_ROLE_IDS]);
-  const chosenEvil = evilPool.slice(0, Math.min(nEvil, evilPool.length));
-  while (chosenEvil.length < nEvil) chosenEvil.push("werewolf");
+  // Malos: siempre al menos un lobo que mate de noche; en partidas grandes,
+  // al menos la mitad de los malos son lobos (werewolf/alpha) y el resto especiales.
+  const nKillers = Math.max(1, Math.ceil(nEvil / 2));
+  const chosenEvil = ["werewolf"];
+  const killerPool = shuffle(["alpha_wolf", "werewolf", "werewolf", "werewolf"]);
+  while (chosenEvil.length < nKillers) chosenEvil.push(killerPool.pop());
+  const evilSpecials = shuffle(EVIL_ROLE_IDS.filter((id) => !EVIL_KILLER_IDS.includes(id)));
+  while (chosenEvil.length < nEvil) {
+    chosenEvil.push(evilSpecials.length ? evilSpecials.pop() : "werewolf");
+  }
 
-  const goodPool = shuffle([...GOOD_ROLE_IDS]);
-  let chosenGood = goodPool.slice(0, Math.min(nGood, goodPool.length));
-  while (chosenGood.length < nGood) chosenGood.push("villager");
-  chosenGood = chosenGood.slice(0, nGood);
+  // Buenos: Seer y Doctor garantizados, Aldeanos de relleno siempre, y el
+  // resto especiales (sin repetir). Los roles locos solo con 10+ jugadores.
+  const chosenGood = ["seer", "doctor"].slice(0, nGood);
+  const nVillagers = Math.min(Math.max(1, Math.floor(nGood / 3)), Math.max(0, nGood - chosenGood.length));
+  for (let i = 0; i < nVillagers; i++) chosenGood.push("villager");
+  const goodSpecials = shuffle(GOOD_ROLE_IDS.filter((id) =>
+    !["seer", "doctor"].includes(id) &&
+    (nPlayers >= 10 || !CRAZY_GOOD_ROLE_IDS.includes(id))));
+  while (chosenGood.length < nGood) {
+    chosenGood.push(goodSpecials.length ? goodSpecials.pop() : "villager");
+  }
 
-  const pool = shuffle(chosenEvil.concat(chosenGood));
-  return pool;
+  return shuffle(chosenEvil.concat(chosenGood.slice(0, nGood)));
 }
 
 function shuffle(arr) {
@@ -96,7 +113,24 @@ class Room {
     return this.alivePlayers().filter((p) => p.isBot);
   }
 
+  resetForRematch() {
+    clearTimeout(this.phaseTimer);
+    this.phase = "lobby";
+    this.dayNumber = 0;
+    this.deadPlayers = {};
+    this.nightState = {};
+    this.dayState = {};
+    this.votes = {};
+    this.chatLog = [];
+    this.lovePairs = [];
+    this.usedOnceAbilities = new Set();
+    this.usedShields = new Set();
+    this.jesterEliminated = false;
+    Object.values(this.players).forEach((p) => { p.alive = true; p.role = null; });
+  }
+
   assignRoles() {
+    this.resetForRematch();
     const ids = Object.keys(this.players);
     const pool = buildRolePool(ids.length);
     ids.forEach((id, idx) => {
@@ -104,7 +138,7 @@ class Room {
       this.players[id].role = ROLES[roleId];
     });
 
-    if (this.loversEnabled && ids.length >= 4 && Math.random() < 0.5) {
+    if (this.loversEnabled && ids.length >= 8 && Math.random() < 0.5) {
       const shuffledIds = shuffle([...ids]);
       const pairA = shuffledIds[0];
       const pairB = shuffledIds[1];

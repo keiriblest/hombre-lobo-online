@@ -7,7 +7,7 @@ const { Room } = require("./gameState");
 
 const app = express();
 const server = http.createServer(app);
-const io = new Server(server, { cors: { origin: "*" }, maxHttpBufferSize: 2e6 });
+const io = new Server(server, { cors: { origin: "*" }, maxHttpBufferSize: 512e3 });
 
 const PORT = process.env.PORT || 3000;
 app.use(express.static(path.join(__dirname, "..", "client")));
@@ -20,6 +20,34 @@ const DAY_DURATION_MS = 90 * 1000;
 const VOTING_DURATION_MS = 30 * 1000;
 const ANNOUNCEMENT_DELAY_MS = 4 * 1000;
 const MAX_PLAYERS = 20;
+
+// --- Validacion de datos de jugador (anti-trampa / anti-XSS) ---
+function sanitizeName(name) {
+  const clean = String(name || "").replace(/[<>&"'`\u0000-\u001f]/g, "").trim().replace(/\s+/g, " ").slice(0, 24);
+  return clean || "Jugador";
+}
+
+function sanitizeChatText(text) {
+  if (typeof text !== "string") return null;
+  const clean = text.trim().slice(0, 300);
+  return clean || null;
+}
+
+function sanitizeAvatar(avatar) {
+  if (typeof avatar !== "string") return null;
+  if (avatar.length > 200000) return null;
+  if (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(avatar)) return null;
+  return avatar;
+}
+
+// Ritmo de chat por socket: maximo 10 mensajes cada 10 segundos.
+function chatRateOk(socket) {
+  const now = Date.now();
+  socket.data.chatTimes = (socket.data.chatTimes || []).filter((t) => now - t < 10000);
+  if (socket.data.chatTimes.length >= 10) return false;
+  socket.data.chatTimes.push(now);
+  return true;
+}
 
 function generateRoomCode() {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -41,6 +69,7 @@ function broadcastPlayerList(room) {
 function sendSystemMessage(room, text) {
   const msg = { author: "Sistema", text, ts: Date.now() };
   room.chatLog.push(msg);
+  if (room.chatLog.length > 200) room.chatLog.splice(0, room.chatLog.length - 200);
   io.to(room.code).emit("chat_message", msg);
 }
 
@@ -71,16 +100,37 @@ function broadcastWolfVoteTally(room) {
   });
 }
 
-function getDayActionTargets(room, role) {
-  let candidates = room.alivePlayers();
+function getDayActionTargets(room, role, actorId) {
+  // Sin filtrar por bando: la lista no debe revelar quien es bueno o malo.
+  // El bando valido se comprueba en servidor al confirmar (validateDayTarget).
+  return room.alivePlayers()
+    .filter((p) => p.id !== actorId)
+    .map((p) => ({ id: p.id, name: p.name }));
+}
 
-  if (role.id === "witch") {
-    candidates = candidates.filter((p) => p.role.team === "good");
-  } else if (role.id === "wolf_shaman") {
-    candidates = candidates.filter((p) => p.role.team === "evil");
+function validateDayTarget(room, player, targetId) {
+  const target = room.players[targetId];
+  if (!target || !target.alive || targetId === player.id) return false;
+  if (player.role.id === "witch") return target.role.team === "good";
+  if (player.role.id === "wolf_shaman") return target.role.team === "evil";
+  return true;
+}
+
+function validateNightTarget(room, player, targetId) {
+  const role = player.role;
+  if (typeof targetId !== "string") return false;
+  if (role.id === "necromancer") {
+    const dead = room.deadPlayers[targetId];
+    return !!dead && dead.role.team === "good";
   }
-
-  return candidates.map((p) => ({ id: p.id, name: p.name }));
+  const target = room.players[targetId];
+  if (!target || !target.alive) return false;
+  if (targetId === player.id && !["doctor", "druid"].includes(role.id)) return false;
+  if (role.id === "werewolf" || role.id === "alpha_wolf") {
+    if (target.role.team !== "good") return false;
+    if (target.role.id === "king" && room.isKingImmuneAtNight()) return false;
+  }
+  return true;
 }
 
 function sendDayActionRequests(room) {
@@ -89,7 +139,7 @@ function sendDayActionRequests(room) {
     if (!role.hasDayActionOnce) return;
     if (room.usedOnceAbilities.has(player.id)) return;
 
-    const targets = getDayActionTargets(room, role);
+    const targets = getDayActionTargets(room, role, player.id);
     io.to(player.socketId).emit("day_action_request", {
       role: role.id,
       roleName: role.name,
@@ -122,6 +172,7 @@ function runBotNightActions(room) {
     const alreadyUsedOnce = role.hasNightActionOnce && room.usedOnceAbilities.has(bot.id);
     if ((role.hasNightAction || role.hasNightActionOnce) && !alreadyUsedOnce) {
       if (room.nightState.disabledPlayerIds.has(bot.id)) return;
+      if (room.nightState.goodActionsBlocked && role.team === "good") return;
       const targetId = botChooseNightTarget(room, bot);
       if (!targetId || !role.resolveNightAction) return;
 
@@ -143,7 +194,8 @@ function runBotDayActions(room) {
     if (!role.hasDayActionOnce) return;
     if (room.usedOnceAbilities.has(bot.id)) return;
 
-    const targets = getDayActionTargets(room, role).filter((t) => t.id !== bot.id);
+    const targets = getDayActionTargets(room, role, bot.id)
+      .filter((t) => validateDayTarget(room, bot, t.id));
     if (targets.length === 0) return;
     const targetId = targets[Math.floor(Math.random() * targets.length)].id;
 
@@ -171,7 +223,9 @@ function runBotVotes(room) {
 
 function registerVote(room, voterId, targetId) {
   const voter = room.players[voterId];
-  if (!voter) return;
+  const targetPlayer = room.players[targetId];
+  if (!voter || !voter.alive) return false;
+  if (!targetPlayer || !targetPlayer.alive || targetId === voterId) return false;
   room.votes[voterId] = targetId;
 
   const target = room.players[targetId];
@@ -180,6 +234,7 @@ function registerVote(room, voterId, targetId) {
   }
 
   broadcastVoteTally(room);
+  return true;
 }
 
 function broadcastVoteTally(room) {
@@ -254,6 +309,9 @@ function startNightPhase(room) {
     }
   });
 
+  room.nightState.goodActionsBlocked = !!(cursedBySiren || cursedByKing);
+  room.nightState.actedPlayerIds = new Set();
+
   runBotNightActions(room);
   broadcastWolfVoteTally(room);
 
@@ -297,33 +355,38 @@ function resolveNight(room) {
     victimId = topTargets[Math.floor(Math.random() * topTargets.length)];
   }
 
-  if (ns.assassinTargetId) {
-    victimId = victimId || ns.assassinTargetId;
-  }
-
   const deaths = [];
 
-  if (victimId && room.players[victimId] && room.players[victimId].alive) {
-    const victim = room.players[victimId];
+  // Ataque de lobos y objetivo del Assassin son muertes independientes:
+  // el Assassin mata aunque los lobos ya hayan matado a otro.
+  const attacks = [];
+  if (victimId) attacks.push({ targetId: victimId, source: "wolves" });
+  if (ns.assassinTargetId && ns.assassinTargetId !== victimId) {
+    attacks.push({ targetId: ns.assassinTargetId, source: "assassin" });
+  }
 
-    if (ns.courtesanTarget && ns.courtesanTarget.targetId === victimId) {
+  attacks.forEach(({ targetId, source }) => {
+    const victim = room.players[targetId];
+    if (!victim || !victim.alive) return;
+
+    if (source === "wolves" && ns.courtesanTarget && ns.courtesanTarget.targetId === targetId) {
       const courtesan = room.players[ns.courtesanTarget.actorId];
-      if (courtesan && courtesan.alive) {
-        applyDeath(room, courtesan.id, deaths);
-      }
-    } else if (ns.protectedPlayerIds.has(victimId)) {
+      if (courtesan && courtesan.alive) applyDeath(room, courtesan.id, deaths);
+    } else if (ns.protectedPlayerIds.has(targetId)) {
       // Protegido por el Doctor: no muere
-    } else if (victim.role.passiveShieldOnce && !room.usedShields.has(victimId)) {
-      room.usedShields.add(victimId);
+    } else if (victim.role.id === "king" && room.isKingImmuneAtNight()) {
+      // King inmune de noche de verdad, tambien ante el Assassin
+    } else if (victim.role.passiveShieldOnce && !room.usedShields.has(targetId)) {
+      room.usedShields.add(targetId);
       sendSystemMessage(room, `🛡️ ${victim.name} sobrevive al ataque gracias a su armadura.`);
-    } else if (victim.role.id === "lycan" && Object.values(ns.wolfVotes).includes(victimId)) {
+    } else if (source === "wolves" && victim.role.id === "lycan") {
       victim.role = require("./roles").ROLES.werewolf;
-      if (victim.socketId) io.to(victim.socketId).emit("role_changed", { roleName: "Werewolf", team: "evil" });
+      if (victim.socketId) io.to(victim.socketId).emit("role_changed", { role: "werewolf", roleName: "Werewolf", team: "evil" });
       sendSystemMessage(room, `🐺 Los lobos atacaron a ${victim.name} en la noche, pero se ha transformado en Werewolf y ahora es parte de la manada.`);
     } else {
-      applyDeath(room, victimId, deaths);
+      applyDeath(room, targetId, deaths);
     }
-  }
+  });
 
   deaths.slice().forEach((deadPlayer) => {
     const partnerId = room.getLoverPartner(deadPlayer.id);
@@ -487,7 +550,7 @@ io.on("connection", (socket) => {
   socket.on("create_room", ({ playerName, avatar }, callback) => {
     const code = generateRoomCode();
     const room = new Room(code, socket.id);
-    room.addPlayer(socket.id, playerName || "Jugador", avatar);
+    room.addPlayer(socket.id, sanitizeName(playerName), sanitizeAvatar(avatar));
     rooms[code] = room;
     socket.join(code);
     callback({ ok: true, code });
@@ -500,11 +563,12 @@ io.on("connection", (socket) => {
     if (room.phase !== "lobby") return callback({ ok: false, error: "La partida ya comenzo." });
     if (room.playerList().length >= MAX_PLAYERS) return callback({ ok: false, error: "La sala esta llena." });
 
-    room.addPlayer(socket.id, playerName || "Jugador", avatar);
+    const cleanName = sanitizeName(playerName);
+    room.addPlayer(socket.id, cleanName, sanitizeAvatar(avatar));
     socket.join(room.code);
     callback({ ok: true, code: room.code });
     broadcastPlayerList(room);
-    sendSystemMessage(room, `${playerName || "Un jugador"} se unio a la sala.`);
+    sendSystemMessage(room, `${cleanName} se unio a la sala.`);
   });
 
   socket.on("add_bot", ({ code }) => {
@@ -532,10 +596,22 @@ io.on("connection", (socket) => {
     sendSystemMessage(room, `${bot.name} (bot) fue eliminado de la sala.`);
   });
 
+  socket.on("rematch", ({ code }) => {
+    const room = rooms[code];
+    if (!room) return;
+    if (socket.id !== room.hostSocketId) return;
+    if (room.phase !== "ended") return;
+    room.resetForRematch();
+    io.to(room.code).emit("rematch_reset", {});
+    broadcastPlayerList(room);
+    sendSystemMessage(room, "🔁 Revancha: la sala vuelve al lobby con los mismos jugadores.");
+  });
+
   socket.on("start_game", ({ code }) => {
     const room = rooms[code];
     if (!room) return;
     if (socket.id !== room.hostSocketId) return;
+    if (room.phase !== "lobby") return;
     if (room.playerList().length < 4) return;
 
     room.assignRoles();
@@ -587,9 +663,16 @@ io.on("connection", (socket) => {
     if (!role.hasNightAction && !role.hasNightActionOnce) return;
     if (role.hasNightActionOnce && room.usedOnceAbilities.has(player.id)) return;
     if (room.nightState.disabledPlayerIds.has(player.id)) return;
+    if (room.nightState.goodActionsBlocked && role.team === "good") return;
+    if (!validateNightTarget(room, player, targetId)) return;
+    // Una accion por noche (los lobos si pueden cambiar su voto).
+    const acted = room.nightState.actedPlayerIds || (room.nightState.actedPlayerIds = new Set());
+    const isWolfVote = role.id === "werewolf" || role.id === "alpha_wolf";
+    if (!isWolfVote && acted.has(player.id)) return;
 
     const result = role.resolveNightAction ? role.resolveNightAction(room, socket.id, targetId) : null;
     if (!result) return;
+    acted.add(player.id);
 
     if (role.hasNightActionOnce) room.usedOnceAbilities.add(player.id);
 
@@ -607,6 +690,10 @@ io.on("connection", (socket) => {
     const role = player.role;
     if (!role.hasDayActionOnce) return;
     if (room.usedOnceAbilities.has(player.id)) return;
+    if (!validateDayTarget(room, player, targetId)) {
+      io.to(socket.id).emit("day_action_rejected", { message: "Ese jugador no es un objetivo valido para tu habilidad." });
+      return;
+    }
 
     const result = role.resolveDayAction ? role.resolveDayAction(room, socket.id, targetId) : null;
     if (!result) {
@@ -639,9 +726,14 @@ io.on("connection", (socket) => {
     if (!room) return;
     const player = room.players[socket.id];
     if (!player) return;
+    // Los muertos pueden leer, pero no hablar en publico durante la partida.
+    if (!player.alive && room.phase !== "lobby" && room.phase !== "ended") return;
+    const clean = sanitizeChatText(text);
+    if (!clean || !chatRateOk(socket)) return;
 
-    const msg = { author: player.name, text, ts: Date.now() };
+    const msg = { author: player.name, text: clean, ts: Date.now() };
     room.chatLog.push(msg);
+    if (room.chatLog.length > 200) room.chatLog.splice(0, room.chatLog.length - 200);
     io.to(room.code).emit("chat_message", msg);
   });
 
@@ -650,7 +742,9 @@ io.on("connection", (socket) => {
     if (!room) return;
     const player = room.players[socket.id];
     if (!player || !player.alive || player.role.team !== "evil") return;
-    sendWolfChatMessage(room, player.name, text);
+    const clean = sanitizeChatText(text);
+    if (!clean || !chatRateOk(socket)) return;
+    sendWolfChatMessage(room, player.name, clean);
   });
 
   socket.on("lover_chat_message", ({ code, text }) => {
@@ -659,7 +753,9 @@ io.on("connection", (socket) => {
     const player = room.players[socket.id];
     if (!player || !player.alive) return;
     if (!room.isLover(socket.id)) return;
-    sendLoverChatMessage(room, socket.id, player.name, text);
+    const clean = sanitizeChatText(text);
+    if (!clean || !chatRateOk(socket)) return;
+    sendLoverChatMessage(room, socket.id, player.name, clean);
   });
 
   socket.on("disconnect", () => {

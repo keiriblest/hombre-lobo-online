@@ -166,10 +166,20 @@ function renderPlayerList(ul, players, showRemoveBot) {
 
     const left = document.createElement("span");
     left.className = "player-row";
-    const avatarHtml = p.avatar
-      ? `<img src="${p.avatar}" class="player-avatar" />`
-      : `<span class="player-avatar player-avatar-placeholder">${p.isBot ? "🤖" : "👤"}</span>`;
-    left.innerHTML = `${avatarHtml}<span>${p.name}${p.id === socket.id ? " (tu)" : ""}${p.isBot ? " (bot)" : ""}</span>`;
+    if (p.avatar) {
+      const img = document.createElement("img");
+      img.src = p.avatar;
+      img.className = "player-avatar";
+      left.appendChild(img);
+    } else {
+      const ph = document.createElement("span");
+      ph.className = "player-avatar player-avatar-placeholder";
+      ph.textContent = p.isBot ? "🤖" : "👤";
+      left.appendChild(ph);
+    }
+    const nameSpan = document.createElement("span");
+    nameSpan.textContent = p.name + (p.id === socket.id ? " (tu)" : "") + (p.isBot ? " (bot)" : "");
+    left.appendChild(nameSpan);
 
     const right = document.createElement("span");
     right.textContent = p.alive ? "🟢" : "💀";
@@ -252,9 +262,16 @@ function openActionModal(targetPlayer) {
   state.selectedTargetId = targetPlayer.id;
 
   const avatarEl = document.getElementById("action-modal-avatar");
-  avatarEl.innerHTML = targetPlayer.avatar
-    ? `<img src="${targetPlayer.avatar}" />`
-    : `<span>${targetPlayer.isBot ? "🤖" : "👤"}</span>`;
+  avatarEl.textContent = "";
+  if (targetPlayer.avatar) {
+    const img = document.createElement("img");
+    img.src = targetPlayer.avatar;
+    avatarEl.appendChild(img);
+  } else {
+    const span = document.createElement("span");
+    span.textContent = targetPlayer.isBot ? "🤖" : "👤";
+    avatarEl.appendChild(span);
+  }
 
   document.getElementById("action-modal-text").textContent =
     `${state.pendingAction.label} a ${targetPlayer.name}?`;
@@ -435,7 +452,12 @@ function renderAnnouncementHistory() {
   state.announcementHistory.forEach((item) => {
     const row = document.createElement("div");
     row.className = "announcement-history-item";
-    row.innerHTML = `<span>${item.icon}</span><span>${item.text}</span>`;
+    const iconSpan = document.createElement("span");
+    iconSpan.textContent = item.icon;
+    const textSpan = document.createElement("span");
+    textSpan.textContent = item.text;
+    row.appendChild(iconSpan);
+    row.appendChild(textSpan);
     container.appendChild(row);
   });
 }
@@ -642,7 +664,15 @@ function addChatLine(author, text, kind) {
   const div = document.createElement("div");
   div.className = "msg" + (kind === "system" ? " system" : kind === "wolf" ? " wolf-msg" : kind === "lover" ? " lover-msg" : "");
   const prefix = kind === "wolf" ? "🐺 " : kind === "lover" ? "💕 " : "";
-  div.innerHTML = kind === "system" ? text : `<span class="author">${prefix}${author}:</span> ${text}`;
+  if (kind === "system") {
+    div.textContent = text;
+  } else {
+    const authorSpan = document.createElement("span");
+    authorSpan.className = "author";
+    authorSpan.textContent = `${prefix}${author}:`;
+    div.appendChild(authorSpan);
+    div.appendChild(document.createTextNode(" " + text));
+  }
   log.appendChild(div);
   log.scrollTop = log.scrollHeight;
 }
@@ -682,7 +712,11 @@ socket.on("game_over", ({ winner, roles }) => {
 
     const label = document.createElement("div");
     label.className = "mini-role-card-label";
-    label.innerHTML = `<strong>${r.name}</strong>${r.isLover ? " 💕" : ""}<br>${r.role}`;
+    const strong = document.createElement("strong");
+    strong.textContent = r.name + (r.isLover ? " 💕" : "");
+    label.appendChild(strong);
+    label.appendChild(document.createElement("br"));
+    label.appendChild(document.createTextNode(r.role));
 
     card.appendChild(img);
     card.appendChild(fallback);
@@ -690,9 +724,26 @@ socket.on("game_over", ({ winner, roles }) => {
     container.appendChild(card);
   });
 
+  document.getElementById("btn-rematch").classList.toggle("hidden", !state.isHost);
   showScreen("screen-end");
 });
 
 document.getElementById("btn-back-lobby").addEventListener("click", () => {
   window.location.reload();
+});
+
+document.getElementById("btn-rematch").addEventListener("click", () => {
+  socket.emit("rematch", { code: state.code });
+});
+
+socket.on("rematch_reset", () => {
+  state.myRole = null;
+  state.isLover = false;
+  state.pendingAction = null;
+  state.voteTally = {};
+  state.wolfVoteTally = {};
+  state.announcementHistory = [];
+  document.getElementById("chat-log").textContent = "";
+  document.getElementById("announcement-history").textContent = "";
+  enterRoomScreen();
 });

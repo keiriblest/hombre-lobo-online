@@ -12,6 +12,8 @@ module.exports = {
     if (!target) return null;
     let alignment = target.role.team === "evil" ? "malo" : "bueno";
     if (target.role.id === "shapeshifter") alignment = "bueno";
+    if (target.role.id === "alpha_wolf") alignment = "bueno";
+    if (target.role.id === "lycan") alignment = "malo";
     if (target.role.id === "vampire") alignment = Math.random() < 0.5 ? "bueno" : "malo";
     if (target.role.id === "jester") alignment = Math.random() < 0.5 ? "bueno" : "malo";
     return {
