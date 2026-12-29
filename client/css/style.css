@@ -738,3 +738,38 @@ button.secondary { background: #0f3460; }
   border: 1px solid #444; background: #1a1a2e; color: #eaeaea; font-size: 15px;
 }
 .player-token.disconnected { opacity: 0.55; filter: grayscale(0.7); }
+
+/* Paquete 3: tema noche/dia, composicion, votacion clara, estadisticas */
+body { transition: background 0.8s ease; }
+body[data-phase="night"] { background: linear-gradient(160deg, #070714 0%, #10102e 55%, #1b1035 100%); }
+body[data-phase="day"], body[data-phase="voting"] { background: linear-gradient(160deg, #2b2118 0%, #3a2a1a 45%, #16213e 100%); }
+body[data-phase="night"] .table-board { background: radial-gradient(circle at center, #1c1440 0%, #070714 82%); box-shadow: inset 0 0 60px rgba(90, 70, 200, 0.35); }
+body[data-phase="day"] .table-board, body[data-phase="voting"] .table-board { background: radial-gradient(circle at center, #6b4a26 0%, #2b1d10 82%); box-shadow: inset 0 0 60px rgba(255, 180, 84, 0.25); }
+body[data-phase="night"] .table-topbar { background: #141433; }
+body[data-phase="day"] .table-topbar, body[data-phase="voting"] .table-topbar { background: #7a4a1f; }
+.table-board, .table-topbar { transition: background 0.8s ease, box-shadow 0.8s ease; }
+
+.sound-toggle-btn {
+  width: 40px; height: 40px; border-radius: 50%; background: #1a1a2e;
+  font-size: 18px; padding: 0; margin: 0;
+}
+.composition-box {
+  margin: 12px 0; padding: 12px; border-radius: 12px;
+  background: rgba(15, 52, 96, 0.45); border: 1px solid rgba(255,255,255,0.12);
+}
+.composition-box h3 { margin-bottom: 6px; font-size: 15px; }
+.composition-roles { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.composition-chip {
+  font-size: 12px; padding: 4px 10px; border-radius: 999px;
+  background: #1a1a2e; border: 1px solid #4361ee; color: #dbe4ff;
+}
+.composition-chip.evil { border-color: #d62828; color: #ffd7d7; }
+.vote-pending {
+  background: rgba(255, 214, 10, 0.16); border: 1px solid rgba(255, 214, 10, 0.55);
+  color: #ffe98a; text-align: center; padding: 8px 12px; border-radius: 10px;
+  margin-bottom: 8px; font-size: 13px; font-weight: bold;
+}
+.vote-pending.hidden { display: none; }
+.end-mvp { font-size: 17px; font-weight: bold; color: #ffd60a; text-align: center; }
+.end-stats { font-size: 13px; color: #cfcfcf; text-align: center; margin-bottom: 8px; line-height: 1.5; }
+.rules-content h4 { margin: 16px 0 8px; color: #ffd60a; }

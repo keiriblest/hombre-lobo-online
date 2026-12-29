@@ -27,6 +27,7 @@
         <button id="btn-join">Unirse</button>
       </div>
     </div>
+    <button id="btn-rules-lobby" class="secondary">📖 Reglas y roles</button>
     <p id="lobby-error" class="error"></p>
   </div>
 </div>
@@ -57,12 +58,20 @@
     </div>
     <p class="hint">Ritmo: <span id="timer-preset-label">Normal</span></p>
 
+    <div class="composition-box">
+      <h3>Composición de la partida</h3>
+      <p id="composition-summary" class="hint">Añade jugadores (mínimo 4) para ver qué roles entran.</p>
+      <div id="composition-roles" class="composition-roles"></div>
+      <p id="composition-lovers" class="hint"></p>
+    </div>
+
     <div id="bot-controls" class="hidden">
       <button id="btn-add-bot" class="secondary">🤖 Añadir bot de pruebas</button>
-      <p class="hint">Los bots juegan solos (acciones y votos aleatorios) para ayudarte a probar el juego y detectar errores.</p>
+      <p class="hint">Los bots juegan solos: votan con sospechas según los votos, acusaciones y revelaciones públicas.</p>
     </div>
 
     <button id="btn-start" class="hidden">Iniciar partida (min. 4 jugadores)</button>
+    <button id="btn-rules-room" class="secondary">📖 Reglas y roles</button>
     <button id="btn-leave-room" class="secondary">Salir de la sala</button>
     <p id="room-hint" class="hint">Comparte el codigo de sala con tus amigos. Tras iniciar, hay 20s antes de la primera votacion.</p>
   </div>
@@ -107,16 +116,19 @@
           </div>
         </div>
 
+        <button id="btn-sound-toggle" class="sound-toggle-btn" title="Sonido">🔊</button>
         <div class="menu-wrapper">
           <button id="btn-menu-toggle" class="menu-toggle-btn">⋮</button>
           <div id="menu-dropdown" class="menu-dropdown hidden">
-            <button id="menu-item-rules" class="menu-item">📖 Reglas del juego</button>
+            <button id="menu-item-rules" class="menu-item">📖 Reglas y roles</button>
+            <button id="menu-item-sound" class="menu-item">🔊 Sonido: activado</button>
             <button id="menu-item-leave" class="menu-item menu-item-danger">🚪 Salir de la sala</button>
           </div>
         </div>
       </div>
     </div>
 
+    <div id="vote-pending" class="vote-pending hidden"></div>
     <div id="action-banner" class="action-banner hidden">
       <span id="action-banner-text"></span>
     </div>
@@ -169,28 +181,27 @@
     <div id="chat-log" class="chat-log chat-log-full"></div>
   </div>
 
-  <div id="rules-drawer" class="chat-drawer hidden">
-    <div class="chat-drawer-header">
-      <h3>Reglas del juego</h3>
-      <button id="btn-close-rules-drawer" class="chat-drawer-close">✕</button>
-    </div>
-    <div class="rules-content">
-      <p><strong>Objetivo:</strong> el pueblo debe encontrar y linchar a todos los lobos. Los lobos deben eliminar al pueblo hasta igualar o superar su numero.</p>
-      <p><strong>Como actuar:</strong> toca directamente el avatar de un jugador en el tablero para votar, atacar o usar tu habilidad sobre esa persona, segun la fase y tu rol.</p>
-      <p><strong>Fases:</strong> Noche (los roles con habilidad actuan en privado) → Dia (debate libre) → Votacion (se elige a quien linchar, no puedes votarte a ti mismo).</p>
-      <p><strong>Chat de lobos:</strong> visible en el mismo chat con estilo distinto, solo los jugadores con rol de lobo lo ven y pueden usarlo.</p>
-      <p><strong>Amantes (Cupido):</strong> al inicio de la partida, 2 jugadores al azar (de cualquier rol o bando) son marcados como Amantes. Tienen su propio chat privado. Si uno muere, el otro muere de pena. Si son los ultimos 2 supervivientes, ganan juntos sin importar su bando original.</p>
-      <p><strong>Necromancer:</strong> solo puede revivir jugadores buenos que ya hayan muerto. Si nadie ha muerto aun, no tendra objetivos disponibles esa noche.</p>
-      <p><strong>Mystic:</strong> cada noche puede investigar el rol exacto de cualquier jugador (util contra jugadores inactivos).</p>
-      <p><strong>Licantropo:</strong> si los lobos lo atacan de noche, en vez de morir se convierte en lobo y pasa a jugar con la manada.</p>
-      <p><strong>Bufon (Jester):</strong> solo gana si el pueblo lo lincha o los lobos lo matan.</p>
-    </div>
+</div>
+
+<div id="rules-drawer" class="chat-drawer hidden">
+  <div class="chat-drawer-header">
+    <h3>Reglas y roles</h3>
+    <button id="btn-close-rules-drawer" class="chat-drawer-close">✕</button>
+  </div>
+  <div class="rules-content">
+    <p><strong>Objetivo:</strong> el pueblo debe encontrar y linchar a todos los malos. Los malos ganan si igualan o superan en número a los buenos vivos (sin contar al Bufón).</p>
+    <p><strong>Cómo actuar:</strong> toca el avatar de un jugador en el tablero para votar, atacar o usar tu habilidad sobre esa persona, según la fase y tu rol.</p>
+    <p><strong>Fases:</strong> preparación para ver tu rol → primera votación → noche (habilidades en privado) → amanecer con resumen y rol del muerto anunciado → debate → votación. Si hay empate, segunda ronda corta solo entre los empatados; si vuelve a empatar, nadie muere.</p>
+    <p><strong>Chats:</strong> público para todos; los malos tienen chat de manada y los Amantes el suyo. Los muertos y espectadores miran sin hablar con los vivos.</p>
+    <div id="rules-roles"></div>
   </div>
 </div>
 
 <div id="screen-end" class="screen">
   <div class="card card-wide">
     <h2 id="end-title"></h2>
+    <p id="end-mvp" class="end-mvp"></p>
+    <div id="end-stats" class="end-stats"></div>
     <div id="end-roles-cards" class="end-roles-grid"></div>
     <button id="btn-rematch" class="hidden">Revancha en esta sala</button>
     <button id="btn-back-lobby">Volver al lobby</button>

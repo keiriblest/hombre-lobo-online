@@ -1,9 +1,9 @@
 // server/roles/thief.js
 module.exports = {
   id: "thief",
-  name: "Thief",
+  name: "Ladrón",
   team: "good",
-  description: "Cada noche puede robar el voto de otro jugador: ese jugador no podra votar en la siguiente votacion diurna.",
+  description: "Cada noche puede robar el voto de otro jugador: ese jugador no podrá votar en la siguiente votación diurna.",
   hasNightAction: true,
   nightOrder: 12,
 

@@ -1,9 +1,9 @@
 // server/roles/lycan.js
 module.exports = {
   id: "lycan",
-  name: "Lycan",
+  name: "Licántropo",
   team: "good",
-  description: "Parece un lobo para la Seer, pero es del pueblo. Si los lobos lo matan de noche, en vez de morir se convierte en lobo.",
+  description: "Parece un lobo para la Vidente, pero es del pueblo. Si los lobos lo matan de noche, en vez de morir se convierte en lobo.",
   hasNightAction: false,
 
   onWolfKillInsteadOfDeath(game, playerId) {

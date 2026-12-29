@@ -1,7 +1,7 @@
 // server/roles/necromancer.js
 module.exports = {
   id: "necromancer",
-  name: "Necromancer",
+  name: "Nigromante",
   team: "good",
   description: "Una vez por partida puede revivir a un jugador bueno que haya muerto.",
   hasNightAction: true,

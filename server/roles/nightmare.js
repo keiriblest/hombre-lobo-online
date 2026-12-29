@@ -1,7 +1,7 @@
 // server/roles/nightmare.js
 module.exports = {
   id: "nightmare",
-  name: "Nightmare",
+  name: "Pesadilla",
   team: "evil",
   description: "Cada noche puede sumir a un jugador en un sueño profundo, anulando su habilidad esa noche.",
   hasNightAction: true,

@@ -1,9 +1,9 @@
 // server/roles/alpha_wolf.js
 module.exports = {
   id: "alpha_wolf",
-  name: "Alpha Wolf",
+  name: "Lobo Alfa",
   team: "evil",
-  description: "Lidera a la manada. Vota junto a los demas lobos para elegir victima, pero la Seer lo ve como bueno.",
+  description: "Lidera a la manada. Vota junto a los demás lobos para elegir víctima, pero la Vidente lo ve como bueno.",
   hasNightAction: true,
   nightOrder: 40,
 

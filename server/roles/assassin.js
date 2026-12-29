@@ -1,7 +1,7 @@
 // server/roles/assassin.js
 module.exports = {
   id: "assassin",
-  name: "Assassin",
+  name: "Asesino",
   team: "good",
   description: "Una vez por partida, de noche, puede eliminar a cualquier jugador sin importar su rol.",
   hasNightAction: true,

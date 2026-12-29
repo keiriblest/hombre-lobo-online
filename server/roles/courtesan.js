@@ -1,9 +1,9 @@
 // server/roles/courtesan.js
 module.exports = {
   id: "courtesan",
-  name: "Courtesan",
+  name: "Cortesana",
   team: "good",
-  description: "Cada noche tienta a un jugador. Si esa persona era el objetivo de los lobos, la Courtesan muere en su lugar.",
+  description: "Cada noche tienta a un jugador. Si esa persona era el objetivo de los lobos, la Cortesana muere en su lugar.",
   hasNightAction: true,
   nightOrder: 18,
 

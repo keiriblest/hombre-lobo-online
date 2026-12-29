@@ -1,9 +1,9 @@
 // server/roles/vampire.js
 module.exports = {
   id: "vampire",
-  name: "Vampire",
+  name: "Vampiro",
   team: "evil",
-  description: "De noche puede bloquear la habilidad del Doctor. Su voto de dia no cuenta (peso 0). La Seer lo ve al azar.",
+  description: "De noche puede bloquear la habilidad del Doctor. Su voto de día no cuenta (peso 0). La Vidente lo ve al azar.",
   hasNightAction: true,
   nightOrder: 5,
   dayVoteWeight: 0,

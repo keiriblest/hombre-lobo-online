@@ -1,9 +1,9 @@
 // server/roles/druid.js
 module.exports = {
   id: "druid",
-  name: "Druid",
+  name: "Druida",
   team: "good",
-  description: "Cada noche puede vincular su vida a la de otro jugador: si el Druid muere, su vinculado tambien muere.",
+  description: "Cada noche puede vincular su vida a la de otro jugador: si el Druida muere, su vinculado también muere.",
   hasNightAction: true,
   nightOrder: 15,
 

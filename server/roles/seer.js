@@ -1,7 +1,7 @@
 // server/roles/seer.js
 module.exports = {
   id: "seer",
-  name: "Seer",
+  name: "Vidente",
   team: "good",
   description: "Cada noche puede investigar a un jugador y descubrir si es del bando de los lobos o del pueblo.",
   hasNightAction: true,

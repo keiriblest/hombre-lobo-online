@@ -1,7 +1,7 @@
 // server/roles/hunter.js
 module.exports = {
   id: "hunter",
-  name: "Hunter",
+  name: "Cazador",
   team: "good",
   description: "Si muere de noche, tiene 75% de probabilidad de disparar y matar a un jugador malo al azar.",
   hasNightAction: false,

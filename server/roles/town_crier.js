@@ -1,9 +1,9 @@
 // server/roles/town_crier.js
 module.exports = {
   id: "town_crier",
-  name: "Town Crier",
+  name: "Pregonero",
   team: "good",
-  description: "Cada noche elige a un jugador. Si ese jugador muere despues, se revela publicamente su rol de inmediato.",
+  description: "Cada noche elige a un jugador. Si ese jugador muere después, se revela públicamente su rol de inmediato.",
   hasNightAction: true,
   nightOrder: 25,
 

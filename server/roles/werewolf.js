@@ -1,9 +1,9 @@
 // server/roles/werewolf.js
 module.exports = {
   id: "werewolf",
-  name: "Werewolf",
+  name: "Hombre Lobo",
   team: "evil",
-  description: "Cada noche, junto a los demas lobos, vota para elegir una victima. Debe pasar desapercibido de dia.",
+  description: "Cada noche, junto a los demás lobos, vota para elegir una víctima. Debe pasar desapercibido de día.",
   hasNightAction: true,
   nightOrder: 40,
 

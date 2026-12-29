@@ -1,4 +1,5 @@
 // server/gameState.js
+const crypto = require("crypto");
 const { ROLES, EVIL_ROLE_IDS, GOOD_ROLE_IDS } = require("./roles");
 
 // Roles "locos" que desbalancean partidas pequenas: solo entran con 10+ jugadores.
@@ -75,6 +76,20 @@ class Room {
     this.usedShields = new Set();
     this.jesterEliminated = false;
     this.botCounter = 0;
+    // Paquete 3
+    this.compositionPool = null;
+    this.gameId = null;
+    this.voteRound = 1;
+    this.runoffCandidateIds = null;
+    this.publicVoteHistory = [];
+    this.publicAccusations = [];
+    this.knownGoodIds = new Set();
+    this.knownEvilIds = new Set();
+    this.knownGoodRoles = {};
+    this.botMemory = {};
+    this.botDayAttemptDay = {};
+    this.scoreboard = {};
+    this.mvp = null;
   }
 
   addPlayer(playerId, name, avatar, socketId, tokenHash) {
@@ -137,8 +152,21 @@ class Room {
     return this.alivePlayers().filter((p) => p.isBot);
   }
 
-  resetForRematch() {
+  resetForRematch(keepComposition = false) {
     clearTimeout(this.phaseTimer);
+    if (!keepComposition) this.compositionPool = null;
+    this.gameId = null;
+    this.voteRound = 1;
+    this.runoffCandidateIds = null;
+    this.publicVoteHistory = [];
+    this.publicAccusations = [];
+    this.knownGoodIds = new Set();
+    this.knownEvilIds = new Set();
+    this.knownGoodRoles = {};
+    this.botMemory = {};
+    this.botDayAttemptDay = {};
+    this.scoreboard = {};
+    this.mvp = null;
     this.phase = "lobby";
     this.dayNumber = 0;
     this.deadPlayers = {};
@@ -156,10 +184,41 @@ class Room {
     Object.values(this.players).forEach((p) => { p.alive = true; p.role = null; });
   }
 
+  ensureComposition() {
+    const n = this.playerList().length;
+    if (n < 4) { this.compositionPool = null; return null; }
+    if (!this.compositionPool || this.compositionPool.length !== n) {
+      this.compositionPool = buildRolePool(n);
+    }
+    return this.compositionPool;
+  }
+
+  // Solo conteos por rol: nunca el orden del pool ni quien tiene cada rol.
+  compositionSummary() {
+    const pool = this.ensureComposition();
+    if (!pool) return null;
+    const counts = {};
+    pool.forEach((id) => { counts[id] = (counts[id] || 0) + 1; });
+    const roles = Object.entries(counts).map(([roleId, count]) => ({
+      roleId, name: ROLES[roleId].name, team: ROLES[roleId].team, count,
+    })).sort((a, b) => (a.team === b.team ? a.name.localeCompare(b.name) : a.team === "evil" ? -1 : 1));
+    return {
+      playerCount: pool.length,
+      evilCount: roles.filter((r) => r.team === "evil").reduce((n, r) => n + r.count, 0),
+      goodCount: roles.filter((r) => r.team === "good").reduce((n, r) => n + r.count, 0),
+      roles,
+      loversPossible: pool.length >= 8,
+    };
+  }
+
   assignRoles() {
-    this.resetForRematch();
+    this.ensureComposition();
+    const pool = this.compositionPool;
+    this.resetForRematch(true);
+    this.compositionPool = pool;
+    this.gameId = crypto.randomUUID();
     const ids = Object.keys(this.players);
-    const pool = buildRolePool(ids.length);
+    ids.forEach((id) => { this.scoreboard[id] = 0; });
     ids.forEach((id, idx) => {
       const roleId = pool[idx];
       this.players[id].role = ROLES[roleId];

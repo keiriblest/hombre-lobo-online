@@ -1,9 +1,9 @@
 // server/roles/mayor.js
 module.exports = {
   id: "mayor",
-  name: "Mayor",
+  name: "Alcalde",
   team: "good",
-  description: "Su voto durante la votacion diurna cuenta doble.",
+  description: "Su voto durante la votación diurna cuenta doble.",
   hasNightAction: false,
   dayVoteWeight: 2,
 };

@@ -1,9 +1,9 @@
 // server/roles/jester.js
 module.exports = {
   id: "jester",
-  name: "Jester",
+  name: "Bufón",
   team: "good",
-  description: "Solo gana la partida si el pueblo lo lincha o los lobos lo matan. La Seer lo ve al azar.",
+  description: "Gana la partida si es eliminado. La Vidente lo ve al azar.",
   hasNightAction: false,
   winCondition: "must_be_eliminated",
 };

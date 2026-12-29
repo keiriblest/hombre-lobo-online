@@ -1,9 +1,9 @@
 // server/roles/bard.js
 module.exports = {
   id: "bard",
-  name: "Bard",
+  name: "Bardo",
   team: "good",
-  description: "Cada noche elige a un jugador para intercambiar informacion: ambos descubren el rol del otro.",
+  description: "Cada noche elige a un jugador y descubre su rol exacto.",
   hasNightAction: true,
   nightOrder: 8,
 

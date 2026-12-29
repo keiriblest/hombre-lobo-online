@@ -1,9 +1,9 @@
 // server/roles/knight.js
 module.exports = {
   id: "knight",
-  name: "Knight",
+  name: "Caballero",
   team: "good",
-  description: "Sobrevive automaticamente al primer ataque nocturno que reciba, una sola vez en la partida.",
+  description: "Sobrevive automáticamente al primer ataque nocturno que reciba, una sola vez en la partida.",
   hasNightAction: false,
   passiveShieldOnce: true,
 };

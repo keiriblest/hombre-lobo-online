@@ -1,8 +1,8 @@
 // server/roles/shapeshifter.js
 module.exports = {
   id: "shapeshifter",
-  name: "Shapeshifter",
+  name: "Cambiapieles",
   team: "evil",
-  description: "Aparece como bueno ante la Seer y el Town Crier. Si tiene pareja de Lover, se revela como tal.",
+  description: "La Vidente lo ve como bueno. No tiene acción nocturna.",
   hasNightAction: false,
 };

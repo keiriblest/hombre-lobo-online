@@ -1,7 +1,7 @@
 // server/roles/witch.js
 module.exports = {
   id: "witch",
-  name: "Witch",
+  name: "Bruja",
   team: "evil",
   description: "Una vez por partida, durante el dia, puede revelar la carta de un jugador bueno frente a todos.",
   hasNightAction: false,

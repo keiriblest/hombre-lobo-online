@@ -1,9 +1,9 @@
 // server/roles/wolf_shaman.js
 module.exports = {
   id: "wolf_shaman",
-  name: "Wolf Shaman",
+  name: "Chamán Lobo",
   team: "evil",
-  description: "Una vez por partida puede proteger a un jugador malo de ser linchado durante la votacion del dia.",
+  description: "Una vez por partida puede proteger a un jugador malo de ser linchado durante la votación del dia.",
   hasNightAction: false,
   hasDayActionOnce: true,
 

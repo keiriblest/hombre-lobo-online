@@ -1,9 +1,9 @@
 // server/roles/mystic.js
 module.exports = {
   id: "mystic",
-  name: "Mystic",
+  name: "Místico",
   team: "good",
-  description: "Cada noche puede señalar a un jugador inactivo (AFK) y descubrir su rol para ayudar a que la partida avance.",
+  description: "Cada noche descubre el rol exacto de un jugador.",
   hasNightAction: true,
   nightOrder: 10,
 

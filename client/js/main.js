@@ -3,6 +3,8 @@ const socket = io();
 
 const STORAGE_KEY = "hombreLoboProfile";
 const SESSION_KEY = "hombreLoboSession"; // {code, playerId, token} para reconectar
+const SOUND_KEY = "hombreLoboSound";
+const STATS_PREFIX = "hombreLoboStats:";
 
 let state = {
   code: null,
@@ -20,11 +22,200 @@ let state = {
   pendingAction: null,
   selectedTargetId: null,
   announcementHistory: [],
+  composition: null,
+  voteRound: 1,
+  runoffCandidateIds: null,
+  soundOn: localStorage.getItem(SOUND_KEY) !== "off",
+  lastVibratedFor: null,
+  phaseCount: 0,
 };
 
 function showScreen(id) {
   document.querySelectorAll(".screen").forEach((s) => s.classList.remove("active"));
   document.getElementById(id).classList.add("active");
+}
+
+// Roles en espanol (los IDs internos no cambian) y reglas completas.
+const ROLE_INFO = [
+  // Buenos
+  { id: "villager", name: "Aldeano", team: "good", desc: "Sin habilidad especial: lógica, debate y voto para encontrar a los malos." },
+  { id: "seer", name: "Vidente", team: "good", desc: "Cada noche investiga a un jugador y sabe si es bueno o malo. Ojo: el Lobo Alfa y el Cambiapieles se ven buenos, el Licántropo se ve malo, y el Vampiro y el Bufón se ven al azar." },
+  { id: "doctor", name: "Doctor", team: "good", desc: "Cada noche protege a un jugador (puede ser él mismo) de un ataque nocturno." },
+  { id: "knight", name: "Caballero", team: "good", desc: "Sobrevive automáticamente al primer ataque nocturno que reciba, una vez por partida." },
+  { id: "princess", name: "Princesa", team: "good", desc: "Sobrevive a un linchamiento una vez por partida y al hacerlo revela su identidad." },
+  { id: "hunter", name: "Cazador", team: "good", desc: "Si muere de noche, tiene un 75 % de probabilidad de disparar y eliminar a un malo al azar antes de morir." },
+  { id: "necromancer", name: "Nigromante", team: "good", desc: "Una vez por partida puede revivir a un jugador bueno que ya haya muerto." },
+  { id: "king", name: "Rey", team: "good", desc: "Inmune de noche mientras vivan el Caballero, la Princesa o el Bufón. Si es linchado, las habilidades buenas se anulan la noche siguiente. Solo entra con 10+ jugadores." },
+  { id: "jester", name: "Bufón", team: "good", desc: "Gana la partida si es eliminado. La Vidente lo ve al azar. Solo entra con 10+ jugadores." },
+  { id: "lycan", name: "Licántropo", team: "good", desc: "Es del pueblo pero la Vidente lo ve malo. Si los lobos lo atacan de noche, en vez de morir se convierte en Hombre Lobo y pasa a la manada. Solo entra con 10+ jugadores." },
+  { id: "mayor", name: "Alcalde", team: "good", desc: "Su voto en la votación diurna cuenta doble." },
+  { id: "assassin", name: "Asesino", team: "good", desc: "Una vez por partida, de noche, puede eliminar a un jugador; es una muerte extra además de la de los lobos (respetando protección e inmunidades)." },
+  { id: "town_crier", name: "Pregonero", team: "good", desc: "Cada noche elige a un jugador: si ese jugador muere esa noche, su rol se revela públicamente de inmediato." },
+  { id: "druid", name: "Druida", team: "good", desc: "Cada noche vincula su vida a la de otro jugador: si el Druida muere esa noche, su vinculado también muere." },
+  { id: "mystic", name: "Místico", team: "good", desc: "Cada noche descubre el rol exacto de un jugador." },
+  { id: "thief", name: "Ladrón", team: "good", desc: "Cada noche roba el voto de un jugador: su voto no contará en la siguiente votación." },
+  { id: "courtesan", name: "Cortesana", team: "good", desc: "Cada noche tienta a un jugador: si era el objetivo de los lobos, la Cortesana muere en su lugar." },
+  { id: "bard", name: "Bardo", team: "good", desc: "Cada noche elige a un jugador y descubre su rol exacto." },
+  // Malos
+  { id: "werewolf", name: "Hombre Lobo", team: "evil", desc: "Cada noche vota con la manada para elegir una víctima. De día debe pasar desapercibido." },
+  { id: "alpha_wolf", name: "Lobo Alfa", team: "evil", desc: "Vota con la manada como un lobo más, pero la Vidente lo ve bueno." },
+  { id: "vampire", name: "Vampiro", team: "evil", desc: "De noche puede bloquear al Doctor si lo señala. Su voto de día no cuenta. La Vidente lo ve al azar." },
+  { id: "witch", name: "Bruja", team: "evil", desc: "Una vez por partida, durante el debate, puede revelar la carta de un jugador bueno frente a todos." },
+  { id: "siren", name: "Sirena", team: "evil", desc: "Si es linchada, las habilidades de los buenos se anulan la noche siguiente." },
+  { id: "shapeshifter", name: "Cambiapieles", team: "evil", desc: "La Vidente lo ve como bueno. No tiene acción nocturna." },
+  { id: "nightmare", name: "Pesadilla", team: "evil", desc: "Cada noche puede dormir a un jugador y anular su habilidad esa noche." },
+  { id: "wolf_shaman", name: "Chamán Lobo", team: "evil", desc: "Una vez por partida puede proteger a un jugador malo de ser linchado en la votación de ese día." },
+  // Vinculo
+  { id: "lovers", name: "Amantes", team: "lovers", desc: "Vínculo de Cupido (solo con 8+ jugadores, 50 % de probabilidad): dos jugadores de cualquier bando quedan enamorados, con chat privado. Si uno muere, el otro muere de pena. Si son los dos últimos en pie, ganan juntos." },
+];
+const ROLE_NAME_ES = {};
+ROLE_INFO.forEach((r) => { ROLE_NAME_ES[r.id] = r.name; });
+
+function renderRules() {
+  const container = document.getElementById("rules-roles");
+  if (!container || container.childElementCount > 0) return;
+  [["good", "Roles buenos"], ["evil", "Roles malos"], ["lovers", "Vínculo"]].forEach(([team, title]) => {
+    const h = document.createElement("h4");
+    h.textContent = title;
+    container.appendChild(h);
+    ROLE_INFO.filter((r) => r.team === team).forEach((r) => {
+      const p = document.createElement("p");
+      const strong = document.createElement("strong");
+      strong.textContent = r.name + ": ";
+      p.appendChild(strong);
+      p.appendChild(document.createTextNode(r.desc));
+      container.appendChild(p);
+    });
+  });
+}
+function openRules() {
+  renderRules();
+  document.getElementById("rules-drawer").classList.remove("hidden");
+}
+
+// --- Sonidos del narrador (WebAudio, sin archivos externos) ---
+let audioCtx = null;
+function ensureAudio() {
+  if (!state.soundOn) return null;
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    return audioCtx;
+  } catch (e) { return null; }
+}
+function tone(freqFrom, freqTo, startAt, dur, type, gainValue) {
+  const ctx = ensureAudio();
+  if (!ctx) return;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  const t0 = ctx.currentTime + startAt;
+  osc.type = type || "sine";
+  osc.frequency.setValueAtTime(freqFrom, t0);
+  osc.frequency.exponentialRampToValueAtTime(Math.max(30, freqTo), t0 + dur);
+  gain.gain.setValueAtTime(0.0001, t0);
+  gain.gain.exponentialRampToValueAtTime(gainValue || 0.08, t0 + 0.05);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  osc.connect(gain).connect(ctx.destination);
+  osc.start(t0);
+  osc.stop(t0 + dur + 0.05);
+}
+function playSound(kind) {
+  if (!state.soundOn) return;
+  if (kind === "night") { // aullido suave
+    tone(392, 587, 0, 0.9, "sine", 0.06);
+    tone(587, 440, 0.75, 0.8, "sine", 0.05);
+  } else if (kind === "dawn") { // amanecer: arpegio claro
+    [523, 659, 784].forEach((f, i) => tone(f, f, i * 0.16, 0.45, "triangle", 0.07));
+  } else if (kind === "voting") { // campana
+    tone(880, 880, 0, 0.7, "triangle", 0.09);
+    tone(1320, 1320, 0, 0.4, "sine", 0.04);
+  } else if (kind === "day") {
+    tone(659, 659, 0, 0.3, "triangle", 0.05);
+    tone(784, 784, 0.18, 0.35, "triangle", 0.05);
+  } else if (kind === "death") {
+    tone(196, 98, 0, 0.8, "sine", 0.1);
+  } else if (kind === "win") {
+    [523, 659, 784, 1047].forEach((f, i) => tone(f, f, i * 0.18, 0.5, "triangle", 0.08));
+  } else if (kind === "turn") {
+    tone(740, 740, 0, 0.18, "sine", 0.05);
+    tone(988, 988, 0.16, 0.22, "sine", 0.05);
+  }
+}
+function refreshSoundUi() {
+  const btn = document.getElementById("btn-sound-toggle");
+  if (btn) btn.textContent = state.soundOn ? "🔊" : "🔇";
+  const item = document.getElementById("menu-item-sound");
+  if (item) item.textContent = state.soundOn ? "🔊 Sonido: activado" : "🔇 Sonido: silenciado";
+}
+function toggleSound() {
+  state.soundOn = !state.soundOn;
+  try { localStorage.setItem(SOUND_KEY, state.soundOn ? "on" : "off"); } catch (e) {}
+  refreshSoundUi();
+// Desbloquear el audio con el primer toque (requisito de los navegadores).
+document.addEventListener("click", () => ensureAudio());
+  if (state.soundOn) playSound("turn");
+}
+function vibrateTurn(key) {
+  if (state.lastVibratedFor === key) return;
+  state.lastVibratedFor = key;
+  if (navigator.vibrate) navigator.vibrate([80, 40, 80]);
+  playSound("turn");
+}
+
+// --- Composicion visible antes de empezar ---
+function renderComposition(comp) {
+  state.composition = comp || null;
+  const summary = document.getElementById("composition-summary");
+  const rolesBox = document.getElementById("composition-roles");
+  const lovers = document.getElementById("composition-lovers");
+  if (!summary || !rolesBox) return;
+  rolesBox.textContent = "";
+  if (!comp) {
+    summary.textContent = "Añade jugadores (mínimo 4) para ver qué roles entran.";
+    lovers.textContent = "";
+    return;
+  }
+  summary.textContent = `Con ${comp.playerCount} jugadores entran ${comp.evilCount} malos y ${comp.goodCount} buenos (sin decir quién tiene cada rol):`;
+  comp.roles.forEach((r) => {
+    const chip = document.createElement("span");
+    chip.className = "composition-chip " + (r.team === "evil" ? "evil" : "good");
+    chip.textContent = `${r.name}${r.count > 1 ? " ×" + r.count : ""}`;
+    rolesBox.appendChild(chip);
+  });
+  lovers.textContent = comp.loversPossible
+    ? "💕 Con 8+ jugadores puede aparecer el vínculo de Amantes (50 %)."
+    : "El vínculo de Amantes solo puede aparecer con 8+ jugadores.";
+}
+socket.on("composition_update", ({ composition }) => renderComposition(composition));
+
+// --- Estadisticas de la sala en este navegador ---
+function loadStats() {
+  try {
+    return JSON.parse(localStorage.getItem(STATS_PREFIX + state.code)) ||
+      { games: 0, wins: { good: 0, evil: 0, jester: 0, lovers: 0 }, mvp: {}, lastGameId: null };
+  } catch (e) {
+    return { games: 0, wins: { good: 0, evil: 0, jester: 0, lovers: 0 }, mvp: {}, lastGameId: null };
+  }
+}
+function recordGameStats(winner, gameId, mvp) {
+  if (!state.code) return loadStats();
+  const stats = loadStats();
+  if (gameId && stats.lastGameId === gameId) return stats;
+  stats.games += 1;
+  if (stats.wins[winner] !== undefined) stats.wins[winner] += 1;
+  if (mvp && mvp.name) stats.mvp[mvp.name] = (stats.mvp[mvp.name] || 0) + 1;
+  stats.lastGameId = gameId || null;
+  try { localStorage.setItem(STATS_PREFIX + state.code, JSON.stringify(stats)); } catch (e) {}
+  return stats;
+}
+function renderStats(stats) {
+  const box = document.getElementById("end-stats");
+  if (!box) return;
+  const topMvp = Object.entries(stats.mvp).sort((a, b) => b[1] - a[1])[0];
+  box.textContent =
+    `Estadísticas de esta sala en tu navegador: ${stats.games} partida(s) · ` +
+    `Pueblo ${stats.wins.good} · Malos ${stats.wins.evil} · Bufón ${stats.wins.jester} · Amantes ${stats.wins.lovers}` +
+    (topMvp ? ` · MVP más repetido: ${topMvp[0]} (${topMvp[1]})` : "");
 }
 
 function loadProfile() {
@@ -212,10 +403,14 @@ function applySnapshot(snap) {
     updateChatChannelOptions();
   }
   updateSpectatorUi();
-  if (snap.phase === "lobby") { enterRoomScreen(); return; }
+  renderComposition(snap.composition || null);
+  state.voteRound = snap.voteRound || 1;
+  state.runoffCandidateIds = snap.runoffCandidateIds || null;
+  if (snap.phase === "lobby") { document.body.dataset.phase = "lobby"; enterRoomScreen(); return; }
   if (snap.phase === "ended" && snap.gameOver) { handleGameOver(snap.gameOver); return; }
-  applyPhaseChange({ phase: snap.phase, dayNumber: snap.dayNumber, durationMs: snap.durationMs });
+  applyPhaseChange({ phase: snap.phase, dayNumber: snap.dayNumber, durationMs: snap.durationMs, round: snap.voteRound, candidateIds: snap.runoffCandidateIds });
   if (snap.voteTally) { state.voteTally = snap.voteTally; updateVoteBadges(); }
+  if (snap.votePending) renderVotePending(snap.votePending, snap.voteRound);
   if (snap.wolfVoteTally) state.wolfVoteTally = snap.wolfVoteTally;
   if (snap.pendingAction) {
     if (snap.pendingAction.event === "night_action_request") handleNightActionRequest(snap.pendingAction.data);
@@ -245,6 +440,7 @@ document.getElementById("btn-create").addEventListener("click", () => {
     state.isSpectator = false;
     state.timerPreset = res.timerPreset || "normal";
     saveSession({ code: res.code, playerId: res.playerId, token: res.token });
+    renderComposition(res.composition || null);
     enterRoomScreen();
   });
 });
@@ -272,6 +468,7 @@ document.getElementById("btn-join").addEventListener("click", () => {
     state.myId = res.playerId;
     state.timerPreset = res.timerPreset || "normal";
     saveSession({ code: res.code, playerId: res.playerId, token: res.token });
+    renderComposition(res.composition || null);
     enterRoomScreen();
   });
 });
@@ -492,6 +689,7 @@ document.getElementById("btn-action-confirm").addEventListener("click", () => {
 
 function setPendingAction(actionConfig) {
   state.pendingAction = actionConfig;
+  vibrateTurn(state.phaseCount + ":" + actionConfig.type + ":" + actionConfig.label);
   renderPlayersRing(state.currentPlayers);
   updateActionBanner();
 }
@@ -600,8 +798,13 @@ document.addEventListener("click", (e) => {
 
 document.getElementById("menu-item-rules").addEventListener("click", () => {
   document.getElementById("menu-dropdown").classList.add("hidden");
-  document.getElementById("rules-drawer").classList.remove("hidden");
+  openRules();
 });
+document.getElementById("btn-rules-lobby").addEventListener("click", openRules);
+document.getElementById("btn-rules-room").addEventListener("click", openRules);
+document.getElementById("btn-sound-toggle").addEventListener("click", toggleSound);
+document.getElementById("menu-item-sound").addEventListener("click", toggleSound);
+refreshSoundUi();
 
 document.getElementById("menu-item-leave").addEventListener("click", () => {
   leaveRoom();
@@ -649,21 +852,43 @@ function renderAnnouncementHistory() {
 let phaseInterval = null;
 
 socket.on("phase_change", applyPhaseChange);
-function applyPhaseChange({ phase, dayNumber, durationMs }) {
+function applyPhaseChange({ phase, dayNumber, durationMs, round, candidateIds }) {
+  state.phaseCount += 1;
   showScreen("screen-game");
-  document.getElementById("day-number").textContent = phase === "starting" ? "Preparando..." : `Dia ${dayNumber}`;
+  document.body.dataset.phase = phase;
+  state.voteRound = round || 1;
+  state.runoffCandidateIds = candidateIds || null;
+  document.getElementById("day-number").textContent = phase === "starting" ? "Preparando..." : `Día ${dayNumber}`;
 
-  const labels = { starting: "⏳ Preparando", night: "🌙 Noche", day: "☀️ Debate", voting: "🗳️ Votacion" };
+  const labels = { starting: "⏳ Preparando", night: "🌙 Noche", day: "☀️ Debate", voting: round === 2 ? "⚖️ Desempate" : "🗳️ Votación" };
   document.getElementById("phase-label").textContent = labels[phase] || phase;
+
+  // Narrador: anuncio y sonido por fase.
+  const narrator = {
+    starting: ["⏳", "La partida va a comenzar. Mira tu rol en privado."],
+    night: ["🌙", `Cae la noche ${dayNumber}. El pueblo duerme… y los malos despiertan.`],
+    day: ["☀️", `Amanece el día ${dayNumber}. A debatir: ¿quién es el lobo?`],
+    voting: round === 2
+      ? ["⚖️", "Empate. Segunda ronda corta: solo se puede votar a los empatados."]
+      : ["🗳️", "Hora de votar. Elige a quien crees que es un lobo."],
+  }[phase];
+  if (narrator) pushAnnouncement(narrator[1], narrator[0]);
+  playSound(phase === "night" ? "night" : phase === "day" ? "dawn" : phase === "voting" ? "voting" : "day");
+  if (phase !== "voting") renderVotePending(null);
 
   document.getElementById("action-confirm-modal").classList.add("hidden");
 
   const me = (state.currentPlayers || []).find((p) => p.id === state.myId);
   if (phase === "voting" && !state.isSpectator && me && me.alive) {
-    const validIds = (state.currentPlayers || [])
+    let validIds = (state.currentPlayers || [])
       .filter((p) => p.alive && p.id !== state.myId)
       .map((p) => p.id);
-    setPendingAction({ type: "vote", label: "Votar por", validTargetIds: validIds, excludeSelf: true });
+    if (round === 2 && candidateIds) validIds = validIds.filter((id) => candidateIds.includes(id));
+    setPendingAction({
+      type: "vote",
+      label: round === 2 ? "Desempate: votar por" : "Votar por",
+      validTargetIds: validIds, excludeSelf: true,
+    });
   } else if (phase !== "night" && phase !== "day") {
     clearPendingAction();
   }
@@ -693,7 +918,7 @@ function handleNightActionRequest({ role, roleName, targets, isOnce, isWolfVote 
     clearPendingAction();
     pushAnnouncement(
       role === "necromancer"
-        ? "No hay ningun jugador bueno muerto todavia para que el Necromancer lo reviva."
+        ? "No hay ningun jugador bueno muerto todavia para que el Nigromante lo reviva."
         : `${roleName}: no hay objetivos validos para tu habilidad esta noche.`,
       "🌙"
     );
@@ -740,7 +965,7 @@ socket.on("night_action_result", (result) => {
     pushAnnouncement(`(privado) Investigaste a ${result.targetName}: es del bando ${result.alignment}.`, "🔮");
   }
   if (result.type === "mystic_reveal") {
-    pushAnnouncement(`(privado) El Mystic descubre que ese jugador es: ${result.roleName}.`, "🧿");
+    pushAnnouncement(`(privado) El Místico descubre que ese jugador es: ${result.roleName}.`, "🧿");
   }
   if (result.type === "bard_exchange") {
     pushAnnouncement(`(privado) Intercambio de informacion: ${result.targetName} es ${result.targetRoleName}.`, "🎵");
@@ -768,10 +993,23 @@ socket.on("day_action_rejected", ({ message }) => {
   pushAnnouncement(message, "⚠️");
 });
 
-socket.on("vote_tally", ({ tally }) => {
+socket.on("vote_tally", ({ tally, pending, round, candidateIds }) => {
   state.voteTally = tally || {};
+  state.voteRound = round || state.voteRound || 1;
+  state.runoffCandidateIds = candidateIds || null;
   updateVoteBadges();
+  renderVotePending(pending, round);
 });
+
+function renderVotePending(pending, round) {
+  const box = document.getElementById("vote-pending");
+  if (!box) return;
+  if (!pending) { box.classList.add("hidden"); box.textContent = ""; return; }
+  box.classList.remove("hidden");
+  box.textContent = pending.length === 0
+    ? "✅ Todos han votado."
+    : `🗳️ ${round === 2 ? "Desempate · " : ""}Faltan por votar: ${pending.map((p) => p.name).join(", ")}`;
+}
 
 function updateVoteBadges() {
   document.querySelectorAll(".player-token").forEach((token) => {
@@ -817,6 +1055,8 @@ socket.on("chat_message", (msg) => {
 
   if (kind === "system") {
     pushAnnouncement(msg.text, pickAnnouncementIcon(msg.text));
+    if (msg.text.includes("Resumen de la noche")) playSound("dawn");
+    else if (msg.text.includes("fue linchado") || msg.text.includes("Su rol era")) playSound("death");
     return;
   }
 
@@ -866,12 +1106,20 @@ function addChatLine(author, text, kind) {
 }
 
 socket.on("game_over", handleGameOver);
-function handleGameOver({ winner, roles }) {
+function handleGameOver({ winner, roles, gameId, mvp }) {
   clearInterval(phaseInterval);
+  document.body.dataset.phase = "ended";
+  renderVotePending(null);
+  playSound("win");
+  const stats = recordGameStats(winner, gameId, mvp);
+  renderStats(stats);
+  document.getElementById("end-mvp").textContent = mvp
+    ? `⭐ MVP de la partida: ${mvp.name} (${mvp.score} puntos)`
+    : "";
   const titles = {
     good: "🎉 El pueblo ha ganado",
-    evil: "🐺 Los lobos han ganado",
-    jester: "🏏 El Jester ha ganado",
+    evil: "🐺 Los malos han ganado",
+    jester: "🃏 El Bufón ha ganado",
     lovers: "💕 Los Amantes han ganado",
   };
   document.getElementById("end-title").textContent = titles[winner] || "Partida terminada";
@@ -905,7 +1153,7 @@ function handleGameOver({ winner, roles }) {
     strong.textContent = r.name + (r.isLover ? " 💕" : "");
     label.appendChild(strong);
     label.appendChild(document.createElement("br"));
-    label.appendChild(document.createTextNode(r.role));
+    label.appendChild(document.createTextNode(ROLE_NAME_ES[r.roleId] || r.role));
 
     card.appendChild(img);
     card.appendChild(fallback);
@@ -928,6 +1176,8 @@ document.getElementById("btn-rematch").addEventListener("click", () => {
 });
 
 socket.on("rematch_reset", () => {
+  document.body.dataset.phase = "lobby";
+  renderVotePending(null);
   state.myRole = null;
   state.isLover = false;
   state.pendingAction = null;
