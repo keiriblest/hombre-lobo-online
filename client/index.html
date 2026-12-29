@@ -198,22 +198,43 @@
       </div>
     </div>
 
-    <div id="vote-pending" class="vote-pending hidden"></div>
-    <button id="btn-judge-annul" class="judge-annul hidden">⚖️ Juez: anular esta votación</button>
-    <div id="action-banner" class="action-banner hidden">
-      <span id="action-banner-text"></span>
-    </div>
-
-    <div class="table-board">
-      <div id="players-ring" class="players-ring"></div>
-    </div>
-
-    <div id="announcement-feed" class="announcement-feed">
-      <div id="announcement-current" class="announcement-current">
-        <span id="announcement-icon" class="announcement-icon-big">📢</span>
-        <span id="announcement-text" class="announcement-text-big">Bienvenido a la partida.</span>
+    <div class="table-board card-table">
+      <div id="players-col-left" class="players-col" aria-label="Jugadores, columna izquierda"></div>
+      <div class="table-center">
+        <div class="table-moon" aria-hidden="true"></div>
+        <div id="spectator-notice" class="spectator-notice hidden">👀 Estás mirando como espectador. Las cartas tapadas guardan su secreto.</div>
+        <div id="vote-pending" class="vote-pending hidden"></div>
+        <button id="btn-judge-annul" class="judge-annul hidden">⚖️ Juez: anular esta votación</button>
+        <div id="action-banner" class="action-banner hidden">
+          <span id="action-banner-text"></span>
+        </div>
+        <div id="announcement-feed" class="announcement-feed">
+          <div id="announcement-current" class="announcement-current">
+            <span id="announcement-icon" class="announcement-icon-big">📢</span>
+            <span id="announcement-text" class="announcement-text-big">Bienvenido a la partida.</span>
+          </div>
+          <div id="announcement-history" class="announcement-history"></div>
+        </div>
       </div>
-      <div id="announcement-history" class="announcement-history"></div>
+      <div id="players-col-right" class="players-col" aria-label="Jugadores, columna derecha"></div>
+    </div>
+
+    <div id="my-card-dock" class="my-card-dock hidden">
+      <div id="my-card" class="my-card" role="button" tabindex="0" aria-label="Tu carta. Toca para taparla o revelarla.">
+        <div class="my-card-inner">
+          <div class="seat-card-back"><span class="seat-back-moon"></span><span class="seat-back-title">Hombre Lobo</span></div>
+          <div class="my-card-face">
+            <img id="my-card-img" class="my-card-img" src="" alt="" />
+            <div id="my-card-fallback" class="my-card-fallback hidden"><span id="my-card-emoji"></span></div>
+            <div class="my-card-role" id="my-card-role"></div>
+          </div>
+        </div>
+      </div>
+      <div class="my-card-meta">
+        <div id="my-card-name" class="my-card-name"></div>
+        <div id="my-card-state" class="my-card-state"></div>
+        <button id="btn-my-card-self" class="secondary small-btn hidden">Actuar sobre mí</button>
+      </div>
     </div>
 
     <div class="chat-bar">

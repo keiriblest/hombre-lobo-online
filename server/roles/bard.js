@@ -14,7 +14,7 @@ module.exports = {
       type: "bard_exchange",
       targetId: targetPlayerId,
       targetName: target.name,
-      targetRoleName: target.role.name,
+      targetRoleName: target.role.name, targetRoleId: target.role.id, targetTeam: target.role.team,
     };
   },
 };

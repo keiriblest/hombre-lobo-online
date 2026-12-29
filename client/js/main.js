@@ -36,6 +36,10 @@ let state = {
   muted: false,
   lastVibratedFor: null,
   phaseCount: 0,
+  knownRoleById: {}, // roles que YO descubri en privado (Mistico/Bardo)
+  knownAlignmentById: {}, // bandos que YO descubri (Vidente/Nina)
+  votePendingIds: [],
+  myCardCovered: false,
 };
 
 function showScreen(id) {
@@ -829,6 +833,7 @@ socket.on("lover_assigned", ({ loverPartnerName }) => {
   if (state.myRole) { state.myRole.isLover = true; state.myRole.loverPartnerName = loverPartnerName; }
   updateChatChannelOptions();
   pushAnnouncement(`💕 Cupido te ha enamorado de ${loverPartnerName}. Si uno muere, el otro muere de pena.`, "💕");
+  renderPlayersRing(state.currentPlayers);
 });
 socket.on("enchanted", () => {
   pushAnnouncement("(privado) Una melodía te ha encantado esta noche. No sabes quién es el Flautista.", "🪈");
@@ -960,82 +965,147 @@ function renderPlayerList(ul, players, showRemoveBot) {
   });
 }
 
+// Paquete 7: mesa de cartas. Los demas en columnas izquierda/derecha de
+// arriba abajo; cada uno es una carta con el dorso hasta que su rol se
+// revela (muerto anunciado, revelacion publica, manada o descubrimiento
+// privado propio). Tu carta vive abajo en el centro (my-card-dock).
+function seatCardEl(p) {
+  const known = state.knownRoleById[p.id];
+  const revealed = p.revealedRole || known || null;
+  const seat = document.createElement("div");
+  seat.className = "player-token seat" + (!p.alive ? " dead" : "") +
+    (p.connected === false ? " disconnected" : "") + (revealed ? " revealed" : "");
+  seat.dataset.playerId = p.id;
+
+  const card = document.createElement("div");
+  card.className = "seat-card" + (revealed ? (revealed.team === "evil" ? " card-evil" : " card-good") : "");
+  const inner = document.createElement("div");
+  inner.className = "seat-card-inner";
+
+  const back = document.createElement("div");
+  back.className = "seat-card-back";
+  const moon = document.createElement("span"); moon.className = "seat-back-moon";
+  const btitle = document.createElement("span"); btitle.className = "seat-back-title"; btitle.textContent = "Hombre Lobo";
+  back.appendChild(moon); back.appendChild(btitle);
+
+  const face = document.createElement("div");
+  face.className = "seat-card-face";
+  if (revealed) {
+    const img = document.createElement("img"); img.className = "seat-card-img"; img.alt = "";
+    const fb = document.createElement("div"); fb.className = "seat-card-fallback hidden";
+    const em = document.createElement("span"); fb.appendChild(em);
+    face.appendChild(img); face.appendChild(fb);
+    applyRoleCardVisual(img, fb, em, revealed.id);
+    const rn = document.createElement("div"); rn.className = "seat-card-role"; rn.textContent = revealed.name;
+    face.appendChild(rn);
+  }
+  inner.appendChild(back); inner.appendChild(face);
+  card.appendChild(inner);
+
+  const avatar = document.createElement("span");
+  avatar.className = "seat-avatar";
+  if (p.avatar) { const ai = document.createElement("img"); ai.src = p.avatar; ai.alt = ""; avatar.appendChild(ai); }
+  else avatar.textContent = p.isBot ? "🤖" : "👤";
+  card.appendChild(avatar);
+
+  const voteBadge = document.createElement("span");
+  voteBadge.className = "player-token-vote-badge hidden";
+  voteBadge.dataset.role = "voteBadge";
+  card.appendChild(voteBadge);
+
+  seat.appendChild(card);
+
+  const name = document.createElement("div");
+  name.className = "player-token-name";
+  name.textContent = p.name + (p.isHost ? " 👑" : "");
+  seat.appendChild(name);
+
+  const badges = document.createElement("div");
+  badges.className = "seat-badges";
+  const marks = [];
+  if (!p.alive) marks.push("💀");
+  else if (p.connected === false) marks.push("📴");
+  if (p.muted) marks.push("🔇");
+  if (p.isLoverPartner) marks.push("💕");
+  const align = state.knownAlignmentById[p.id];
+  if (align && !revealed) marks.push(align === "malo" ? "🔮🐺" : "🔮🕊️");
+  badges.textContent = marks.join(" ");
+  seat.appendChild(badges);
+
+  const pending = document.createElement("span");
+  pending.className = "seat-pending hidden";
+  pending.dataset.role = "pendingBadge";
+  pending.textContent = "⏳ falta por votar";
+  seat.appendChild(pending);
+
+  const isValidTarget = state.pendingAction && p.alive && isValidActionTarget(p.id);
+  seat.classList.toggle("actionable", !!isValidTarget);
+  if (isValidTarget) {
+    seat.setAttribute("role", "button");
+    seat.setAttribute("tabindex", "0");
+    seat.setAttribute("aria-label", `${state.pendingAction.label} a ${p.name}`);
+    seat.addEventListener("click", () => openActionModal(p));
+    seat.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openActionModal(p); }
+    });
+  }
+  return seat;
+}
+
 function renderPlayersRing(players) {
-  const ring = document.getElementById("players-ring");
-  if (!ring) return;
-  ring.innerHTML = "";
-  // Mesa circular hasta 12 jugadores; con mas, rejilla (el circulo se haria ilegible).
-  const circleMode = players.length > 0 && players.length <= 12;
-  ring.classList.toggle("ring-circle", circleMode);
-  ring.classList.toggle("ring-grid", !circleMode);
-
-  players.forEach((p) => {
-    const token = document.createElement("div");
-    token.className = "player-token" + (!p.alive ? " dead" : "") + (p.id === state.myId ? " me" : "") + (p.connected === false ? " disconnected" : "");
-    token.dataset.playerId = p.id;
-
-    const avatarWrapper = document.createElement("div");
-    avatarWrapper.className = "player-token-avatar-wrapper";
-    if (p.avatar) {
-      const img = document.createElement("img");
-      img.src = p.avatar;
-      avatarWrapper.appendChild(img);
-    } else {
-      avatarWrapper.textContent = p.isBot ? "🤖" : "👤";
-    }
-
-    const status = document.createElement("span");
-    status.className = "player-token-status";
-    status.textContent = !p.alive ? "💀" : (p.connected === false ? "📴" : "🟢");
-    avatarWrapper.appendChild(status);
-
-    const voteBadge = document.createElement("span");
-    voteBadge.className = "player-token-vote-badge hidden";
-    voteBadge.dataset.role = "voteBadge";
-    avatarWrapper.appendChild(voteBadge);
-
-    const name = document.createElement("div");
-    name.className = "player-token-name";
-    name.textContent = p.name + (p.id === state.myId ? " (tu)" : "") + (p.isHost ? " 👑" : "");
-
-    token.appendChild(avatarWrapper);
-    token.appendChild(name);
-    if (!p.alive && p.deadRoleName) {
-      const deadRole = document.createElement("div");
-      deadRole.className = "player-token-dead-role";
-      deadRole.textContent = p.deadRoleName;
-      token.appendChild(deadRole);
-    }
-    ring.appendChild(token);
-
-    const isValidTarget = state.pendingAction && p.alive && isValidActionTarget(p.id);
-    token.classList.toggle("actionable", !!isValidTarget);
-
-    if (isValidTarget) {
-      token.setAttribute("role", "button");
-      token.setAttribute("tabindex", "0");
-      token.setAttribute("aria-label", `${state.pendingAction.label} a ${p.name}`);
-      token.addEventListener("click", () => openActionModal(p));
-      token.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openActionModal(p); }
-      });
-    }
-  });
-
-  if (circleMode) positionRingCircle(ring);
+  const left = document.getElementById("players-col-left");
+  const right = document.getElementById("players-col-right");
+  if (!left || !right) return;
+  left.innerHTML = ""; right.innerHTML = "";
+  const others = players.filter((p) => p.id !== state.myId);
+  const half = Math.ceil(others.length / 2);
+  others.slice(0, half).forEach((p) => left.appendChild(seatCardEl(p)));
+  others.slice(half).forEach((p) => right.appendChild(seatCardEl(p)));
+  const notice = document.getElementById("spectator-notice");
+  if (notice) notice.classList.toggle("hidden", !state.isSpectator);
+  updateMyCard();
   updateVoteBadges();
 }
 
-function positionRingCircle(ring) {
-  const tokens = [...ring.children];
-  const n = tokens.length;
-  tokens.forEach((token, i) => {
-    const angle = (i / n) * Math.PI * 2 - Math.PI / 2;
-    const radius = n <= 6 ? 36 : 40; // % del tablero
-    token.style.left = `${50 + Math.cos(angle) * radius}%`;
-    token.style.top = `${50 + Math.sin(angle) * radius}%`;
-  });
+function updateMyCard() {
+  const dock = document.getElementById("my-card-dock");
+  if (!dock) return;
+  const me = (state.currentPlayers || []).find((p) => p.id === state.myId);
+  if (state.isSpectator || !state.myRole || !me) { dock.classList.add("hidden"); return; }
+  dock.classList.remove("hidden");
+  const card = document.getElementById("my-card");
+  card.classList.toggle("covered", state.myCardCovered);
+  card.classList.toggle("dead", !me.alive);
+  card.classList.toggle("card-evil", state.myRole.team === "evil");
+  card.classList.toggle("card-good", state.myRole.team !== "evil");
+  applyRoleCardVisual(document.getElementById("my-card-img"),
+    document.getElementById("my-card-fallback"),
+    document.getElementById("my-card-emoji"), state.myRole.role);
+  document.getElementById("my-card-role").textContent = state.myRole.roleName;
+  document.getElementById("my-card-name").textContent =
+    me.name + " (tú)" + (me.isHost ? " 👑" : "") + (state.isLover ? " 💕" : "");
+  document.getElementById("my-card-state").textContent = !me.alive
+    ? "💀 Muerto · tu rol ya se anunció"
+    : (state.myRole.team === "evil" ? "Bando: Malo" : "Bando: Bueno") +
+      (state.myCardCovered ? " · carta tapada" : " · toca tu carta para taparla");
+  const selfBtn = document.getElementById("btn-my-card-self");
+  const selfTarget = state.pendingAction && me.alive && isValidActionTarget(me.id);
+  selfBtn.classList.toggle("hidden", !selfTarget);
+  if (selfTarget) selfBtn.textContent = `${state.pendingAction.label} a mí`;
 }
+(function initMyCard() {
+  const card = document.getElementById("my-card");
+  if (!card) return;
+  const toggle = () => { state.myCardCovered = !state.myCardCovered; updateMyCard(); };
+  card.addEventListener("click", toggle);
+  card.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); }
+  });
+  document.getElementById("btn-my-card-self").addEventListener("click", () => {
+    const me = (state.currentPlayers || []).find((p) => p.id === state.myId);
+    if (me) openActionModal(me);
+  });
+})();
 
 function isValidActionTarget(playerId) {
   if (!state.pendingAction) return false;
@@ -1121,6 +1191,7 @@ socket.on("role_assigned", (role) => {
   state.isLover = !!role.isLover;
   updateRoleChip(role);
   fillRoleCard(role);
+  updateMyCard();
   updateChatChannelOptions();
 
   document.getElementById("btn-close-role-detail").classList.add("hidden");
@@ -1189,8 +1260,9 @@ document.getElementById("btn-close-role-detail").addEventListener("click", () =>
 });
 
 socket.on("role_changed", (role) => {
-  state.myRole = role;
+  state.myRole = { ...state.myRole, ...role };
   updateRoleChip(role);
+  updateMyCard();
   updateChatChannelOptions();
   pushAnnouncement(`Tu rol ha cambiado. Ahora eres: ${role.roleName}.`, "🐺");
 });
@@ -1393,20 +1465,32 @@ function renderWolfVoteTally() {
 
 socket.on("night_action_result", (result) => {
   if (result.type === "seer_result") {
+    if (result.targetId) state.knownAlignmentById[result.targetId] = result.alignment;
     pushAnnouncement(`(privado) Investigaste a ${result.targetName}: es del bando ${result.alignment}.`, "🔮");
+    renderPlayersRing(state.currentPlayers);
   }
   if (result.type === "mystic_reveal") {
+    if (result.targetId && result.roleId) {
+      state.knownRoleById[result.targetId] = { id: result.roleId, name: result.roleName, team: result.team };
+    }
     pushAnnouncement(`(privado) El Místico descubre que ese jugador es: ${result.roleName}.`, "🧿");
+    renderPlayersRing(state.currentPlayers);
   }
   if (result.type === "little_girl_result") {
+    if (result.targetId) state.knownAlignmentById[result.targetId] = result.alignment;
     pushAnnouncement(`(privado) Espiaste a ${result.targetName}: es del bando ${result.alignment}.`, "👧");
+    renderPlayersRing(state.currentPlayers);
   }
   if (result.type === "action_confirm") {
     pushAnnouncement(`🌙 ${result.roleName}: acción registrada. Se resuelve al amanecer.`, "🌙");
     clearPendingAction();
   }
   if (result.type === "bard_exchange") {
+    if (result.targetId && result.targetRoleId) {
+      state.knownRoleById[result.targetId] = { id: result.targetRoleId, name: result.targetRoleName, team: result.targetTeam };
+    }
     pushAnnouncement(`(privado) Intercambio de informacion: ${result.targetName} es ${result.targetRoleName}.`, "🎵");
+    renderPlayersRing(state.currentPlayers);
   }
 });
 
@@ -1442,6 +1526,8 @@ socket.on("vote_tally", ({ tally, pending, round, candidateIds }) => {
 function renderVotePending(pending, round) {
   const box = document.getElementById("vote-pending");
   if (!box) return;
+  state.votePendingIds = (pending || []).map((p) => p.id);
+  updateVoteBadges();
   if (!pending) { box.classList.add("hidden"); box.textContent = ""; return; }
   box.classList.remove("hidden");
   box.textContent = pending.length === 0
@@ -1453,14 +1539,13 @@ function updateVoteBadges() {
   document.querySelectorAll(".player-token").forEach((token) => {
     const pid = token.dataset.playerId;
     const badge = token.querySelector('[data-role="voteBadge"]');
-    if (!badge) return;
-    const count = state.voteTally && state.voteTally[pid];
-    if (count) {
-      badge.textContent = count;
-      badge.classList.remove("hidden");
-    } else {
-      badge.classList.add("hidden");
+    if (badge) {
+      const count = state.voteTally && state.voteTally[pid];
+      if (count) { badge.textContent = "🗳️ " + count; badge.classList.remove("hidden"); }
+      else badge.classList.add("hidden");
     }
+    const pending = token.querySelector('[data-role="pendingBadge"]');
+    if (pending) pending.classList.toggle("hidden", !(state.votePendingIds || []).includes(pid));
   });
 }
 
@@ -1625,6 +1710,7 @@ document.getElementById("btn-rematch").addEventListener("click", () => {
 });
 
 socket.on("rematch_reset", () => {
+  state.knownRoleById = {}; state.knownAlignmentById = {}; state.votePendingIds = []; state.myCardCovered = false;
   document.body.dataset.phase = "lobby";
   renderVotePending(null);
   state.myRole = null;

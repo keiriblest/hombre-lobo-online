@@ -10,6 +10,6 @@ module.exports = {
   resolveNightAction(game, actingPlayerId, targetPlayerId) {
     const target = game.players[targetPlayerId];
     if (!target) return null;
-    return { type: "mystic_reveal", targetId: targetPlayerId, roleName: target.role.name };
+    return { type: "mystic_reveal", targetId: targetPlayerId, roleId: target.role.id, roleName: target.role.name, team: target.role.team };
   },
 };

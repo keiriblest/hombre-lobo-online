@@ -313,19 +313,40 @@ function generateRoomCode() {
   return code;
 }
 
-function publicPlayerList(room) {
+// Paquete 7: cada cliente solo recibe los roles que puede saber de verdad:
+// muertos (rol anunciado), revelaciones publicas, su propio rol y, si es del
+// bando malo, los roles de su manada (ya comparten chat de manada). El amante
+// se marca con corazon pero su rol NO se revela: solo se conoce su nombre.
+function revealedRoleFor(room, viewer, p) {
+  if (!p.role) return null;
+  const pub = !p.alive || (room.knownGoodRoles && room.knownGoodRoles[p.id]) ||
+    (room.knownEvilIds && room.knownEvilIds.has(p.id));
+  const mine = viewer && viewer.id === p.id;
+  const pack = viewer && viewer.role && viewer.role.team === "evil" && p.role.team === "evil";
+  if (!pub && !mine && !pack) return null;
+  return { id: p.role.id, name: p.role.name, team: p.role.team };
+}
+function publicPlayerList(room, viewer) {
   return room.playerList().map((p) => ({
     id: p.id, name: p.name, alive: p.alive, avatar: p.avatar, isBot: p.isBot,
     connected: p.isBot ? true : !!p.connected, isHost: room.hostId === p.id,
     // El rol del muerto se anuncia (decision de Keiri): se muestra en su ficha gris.
     deadRoleName: !p.alive && p.role ? p.role.name : null,
+    revealedRole: revealedRoleFor(room, viewer || null, p),
+    isLoverPartner: !!(viewer && room.getLoverPartner(viewer.id) === p.id),
     muted: !!mutedInfo(room, p.id),
     expelled: !!p.expelled,
   }));
 }
 
 function broadcastPlayerList(room) {
-  io.to(room.code).emit("player_list", publicPlayerList(room));
+  // Lista personalizada por cliente (roles revelados segun quien mira).
+  room.playerList().forEach((p) => {
+    if (p.socketId) io.to(p.socketId).emit("player_list", publicPlayerList(room, p));
+  });
+  Object.values(room.spectators || {}).forEach((spec) => {
+    io.to(spec.id).emit("player_list", publicPlayerList(room, null));
+  });
   broadcastPublicRooms();
   persistSoon(room);
 }
@@ -874,7 +895,7 @@ function snapshotFor(room, player) {
     gameMode: room.gameMode, effectiveMode: room.effectiveMode(), customRoles: room.customRoles,
     isPublic: !!room.isPublic, hasPassword: !!room.passwordHash,
     ravenMarkId: room.ravenMarkId,
-    players: publicPlayerList(room),
+    players: publicPlayerList(room, player || null),
     chatLog: chatHistoryFor(room, player),
     composition: room.compositionSummary(),
     voteRound: room.voteRound || 1,
@@ -1807,6 +1828,7 @@ io.on("connection", (socket) => {
     room.playerList().filter((p) => !p.isBot && p.socketId).forEach((p) => {
       io.to(p.socketId).emit("role_assigned", rolePayload(room, p));
     });
+    broadcastPlayerList(room); // paquete 7: cartas segun quien mira (manada incluida)
 
     if (room.lovePairs.length > 0) {
       sendSystemMessage(room, "💕 Dos corazones han sido unidos esta noche. Ninguno sabe quien mas lo sabe...");

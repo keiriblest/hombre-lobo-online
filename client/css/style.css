@@ -953,3 +953,80 @@ body[data-phase="day"] .table-board, body[data-phase="voting"] .table-board { ba
 .history-item { font-size: 14px; line-height: 1.45; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255,255,255,.03); }
 .history-votes { font-size: 13px; color: #d8d8d8; }
 .drawer-history { padding: 12px; overflow-y: auto; }
+
+/* Paquete 7: mesa de cartas (tu carta abajo-centro, demas en columnas) */
+.table-layout{display:flex;flex-direction:column;gap:8px;height:100dvh;overflow:hidden}
+.table-board.card-table{flex:1 1 auto;min-height:0;display:grid;grid-template-columns:86px 1fr 86px;gap:6px;padding:8px;align-items:stretch}
+.players-col{display:flex;flex-direction:column;gap:8px;overflow-y:auto;overflow-x:hidden;padding:2px;scrollbar-width:none}
+.players-col::-webkit-scrollbar{display:none}
+.table-center{position:relative;display:flex;flex-direction:column;gap:8px;align-items:center;justify-content:flex-start;min-width:0;overflow-y:auto;padding-top:6px}
+.table-moon{width:74px;height:74px;flex:none;border-radius:50%;background:var(--cream);opacity:.92;box-shadow:0 0 54px rgba(245,238,220,.45)}
+body[data-phase="day"] .table-moon,body[data-phase="voting"] .table-moon{background:#ffd98a;box-shadow:0 0 54px rgba(255,180,84,.55)}
+.table-center .announcement-feed{width:100%;text-align:center}
+.table-center .vote-pending,.table-center .action-banner,.table-center .judge-annul{width:100%;text-align:center}
+.spectator-notice{background:rgba(16,16,20,.94);border:1px solid var(--line);border-radius:14px;padding:10px 12px;font-size:14px;text-align:center}
+.spectator-notice.hidden{display:none}
+.seat{background:transparent;border:none;padding:0;gap:2px;flex:none}
+.seat-card{position:relative;width:72px;aspect-ratio:3/4.2;margin:0 auto;perspective:600px}
+.seat-card-inner{position:absolute;inset:0;transform-style:preserve-3d;transition:transform .55s ease}
+.seat.revealed .seat-card-inner{transform:rotateY(180deg)}
+.seat-card-back,.seat-card-face{position:absolute;inset:0;border-radius:10px;backface-visibility:hidden;-webkit-backface-visibility:hidden;overflow:hidden;border:2px solid var(--line);background:#050508}
+.seat-card-back{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;background:radial-gradient(circle at 50% 38%,#1d1d34 0%,#050508 75%)}
+.seat-back-moon{width:34px;height:34px;border-radius:50%;background:var(--cream);box-shadow:0 0 22px rgba(245,238,220,.55)}
+.seat-back-title{font-family:Georgia,serif;font-size:10px;color:var(--cream);text-align:center;line-height:1.2;padding:0 4px}
+.seat-card-face{transform:rotateY(180deg);background:#000}
+.seat-card.card-evil .seat-card-face{border-color:rgba(214,40,40,.8)}
+.seat-card.card-good .seat-card-face{border-color:rgba(245,238,220,.65)}
+.seat-card-img{width:100%;height:100%;object-fit:cover;display:block}
+.seat-card-fallback{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:34px}
+.seat-card-fallback.hidden{display:none}
+.seat-card-role{position:absolute;left:0;right:0;bottom:0;background:rgba(0,0,0,.72);color:var(--cream);font-size:10px;font-weight:700;text-align:center;padding:3px 2px;line-height:1.15}
+.seat-avatar{position:absolute;top:-7px;left:-7px;width:26px;height:26px;border-radius:50%;overflow:hidden;background:#000;border:2px solid var(--line);display:flex;align-items:center;justify-content:center;font-size:14px;z-index:2}
+.seat-avatar img{width:100%;height:100%;object-fit:cover}
+.seat .player-token-vote-badge{position:absolute;top:-8px;right:-8px;z-index:2;background:var(--blood);color:#fff;border-radius:999px;font-size:11px;font-weight:800;padding:2px 7px}
+.seat .player-token-name{max-width:84px;font-size:12px}
+.seat-badges{font-size:12px;min-height:15px;text-align:center}
+.seat-pending{font-size:10px;color:#ffd98a;text-align:center}
+.seat-pending.hidden{display:none}
+.seat.dead{opacity:.55;filter:grayscale(1)}
+.seat.disconnected{opacity:.65}
+.seat.actionable{cursor:pointer}
+.seat.actionable .seat-card-back,.seat.actionable .seat-card-face{border-color:var(--blood);animation:token-glow 1.2s ease-in-out infinite}
+.seat:focus-visible,.my-card:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.my-card-dock{flex:none;display:flex;flex-direction:column;align-items:center;gap:4px;padding:2px 0 0}
+.my-card-dock.hidden{display:none}
+.my-card{position:relative;width:118px;aspect-ratio:3/4.2;perspective:700px;cursor:pointer}
+.my-card-inner{position:absolute;inset:0;transform-style:preserve-3d;transition:transform .55s ease}
+.my-card.covered .my-card-inner{transform:rotateY(180deg)}
+.my-card .seat-card-back{transform:rotateY(180deg)}
+.my-card .seat-back-moon{width:52px;height:52px}
+.my-card .seat-back-title{font-size:15px}
+.my-card-face{position:absolute;inset:0;border-radius:14px;backface-visibility:hidden;-webkit-backface-visibility:hidden;overflow:hidden;border:3px solid var(--gold);background:#000;box-shadow:0 12px 34px rgba(0,0,0,.6)}
+.my-card.card-evil .my-card-face{border-color:var(--blood)}
+.my-card-img{width:100%;height:100%;object-fit:cover;display:block}
+.my-card-fallback{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:56px}
+.my-card-fallback.hidden{display:none}
+.my-card-role{position:absolute;left:0;right:0;bottom:0;background:rgba(0,0,0,.74);color:var(--cream);font-family:Georgia,serif;font-size:17px;font-weight:700;text-align:center;padding:6px 4px}
+.my-card.dead{opacity:.55;filter:grayscale(1)}
+.my-card-meta{text-align:center}
+.my-card-name{font-weight:800;color:var(--cream);font-size:15px}
+.my-card-state{font-size:12px;color:#cfcfcf}
+.chat-bar{flex:none}
+@media (min-width:700px){
+  .table-board.card-table{grid-template-columns:128px 1fr 128px;gap:12px;padding:14px}
+  .seat-card{width:104px}
+  .seat .player-token-name{max-width:124px;font-size:14px}
+  .seat-back-moon{width:48px;height:48px}
+  .seat-back-title{font-size:13px}
+  .table-moon{width:110px;height:110px}
+  .my-card{width:148px}
+}
+@media (max-height:700px){
+  .my-card{width:92px}
+  .table-moon{width:48px;height:48px}
+  .seat-card{width:62px}
+}
+@media (prefers-reduced-motion:reduce){
+  .seat-card-inner,.my-card-inner{transition:none}
+  .seat.actionable .seat-card-back,.seat.actionable .seat-card-face{animation:none}
+}
