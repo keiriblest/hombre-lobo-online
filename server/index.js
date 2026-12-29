@@ -359,6 +359,65 @@ function sendSystemMessage(room, text) {
   persistSoon(room);
 }
 
+// --- Paquete 8: anuncios de evento a pantalla completa ---
+// El chat/historial sigue guardando el texto de siempre; esto es la
+// presentacion grande y estructurada. Cada anuncio lleva id unico para que
+// el cliente lo ponga en cola una sola vez, y solo contiene informacion que
+// su destinatario puede saber (publica, o privada si va a un jugador).
+function announcementCard(player, cause) {
+  if (!player) return null;
+  return {
+    playerId: player.id, name: player.name,
+    roleId: player.role ? player.role.id : null,
+    roleName: player.role ? player.role.name : "Sin rol",
+    team: player.role ? player.role.team : "good",
+    cause: cause || null,
+  };
+}
+function emitEventAnnouncement(room, event, options) {
+  const opts = options || {};
+  room.eventSeq = (room.eventSeq || 0) + 1;
+  const base = {
+    id: `${room.gameId || room.code}:${room.eventSeq}`,
+    seq: room.eventSeq, ts: Date.now(), dayNumber: room.dayNumber || 0,
+    nightCount: room.nightCount || 0, ...event,
+  };
+  const payloadFor = (viewer) => ({
+    ...base,
+    subtitle: opts.subtitleFor ? opts.subtitleFor(viewer) : base.subtitle,
+  });
+  if (opts.onlyPlayerIds) {
+    opts.onlyPlayerIds.forEach((pid) => {
+      const target = room.players[pid];
+      if (target && target.socketId) io.to(target.socketId).emit("event_announcement", payloadFor(target));
+    });
+    return base;
+  }
+  // Publico: se guarda solo el ultimo para reconexion/espectador reciente,
+  // sin reproducir avalanchas de anuncios viejos.
+  room.lastEventAnnouncement = { ...base };
+  room.playerList().forEach((player) => {
+    if (player.socketId) io.to(player.socketId).emit("event_announcement", payloadFor(player));
+  });
+  Object.values(room.spectators || {}).forEach((spec) => {
+    io.to(spec.id).emit("event_announcement", payloadFor(null));
+  });
+  persistSoon(room);
+  return base;
+}
+function phaseSubtitle(room, viewer, phase) {
+  if (!viewer) return "Mira la mesa: las cartas tapadas guardan su secreto.";
+  if (!viewer.alive) return "Estás muerto: mira en silencio cómo sigue el pueblo.";
+  if (phase === "night") {
+    return canActAtNight(room, viewer)
+      ? "Te toca actuar esta noche. Al cerrarse el aviso, toca una carta."
+      : "Duerme… y escucha. Tu carta sigue tapada para los demás.";
+  }
+  if (phase === "voting") return "Te toca votar. Al cerrarse el aviso, toca la carta de tu sospechoso.";
+  if (phase === "day") return "Debate con el pueblo y busca al lobo antes de votar.";
+  return "";
+}
+
 function sendWolfChatMessage(room, author, text, authorId) {
   const msg = { author, text, ts: Date.now(), wolfOnly: true, authorId: authorId || null };
   room.wolfChatLog.push(msg);
@@ -719,10 +778,36 @@ function runBotDayActions(room) {
       room.knownGoodRoles[targetId] = room.players[targetId].role.id;
       addScore(room, bot.id, 1);
       sendSystemMessage(room, `🧙 La Bruja revela que ${result.targetName} es ${result.roleName}.`);
+    emitEventAnnouncement(room, {
+      kind: "reveal", icon: "🧙", kicker: "Revelación pública",
+      title: `${result.targetName} es ${result.roleName}`,
+      subtitle: "La Bruja ha revelado su carta frente a todo el pueblo.",
+      cards: [announcementCard(room.players[targetId], "Carta revelada por la Bruja")],
+      durationMs: 3400, minMs: 900, sound: "turn", vibrate: true,
+    });
+      emitEventAnnouncement(room, {
+        kind: "reveal", icon: "🧙", kicker: "Revelación pública",
+        title: `${result.targetName} es ${result.roleName}`,
+        subtitle: "La Bruja ha revelado su carta frente a todo el pueblo.",
+        cards: [announcementCard(room.players[targetId], "Carta revelada por la Bruja")],
+        durationMs: 3400, minMs: 900, sound: "turn", vibrate: true,
+      });
     }
     if (result.type === "wolf_shaman_protect") {
       room.dayState.protectedBy = bot.id;
       sendSystemMessage(room, "El Chamán Lobo ha protegido a alguien del linchamiento de hoy.");
+    emitEventAnnouncement(room, {
+      kind: "protection", icon: "🪶", kicker: "Protección oculta",
+      title: "Alguien está protegido",
+      subtitle: "El Chamán Lobo ha protegido a un jugador del linchamiento de hoy. No se sabe a quién.",
+      durationMs: 2800, minMs: 800, sound: "turn",
+    });
+      emitEventAnnouncement(room, {
+        kind: "protection", icon: "🪶", kicker: "Protección oculta",
+        title: "Alguien está protegido",
+        subtitle: "El Chamán Lobo ha protegido a un jugador del linchamiento de hoy. No se sabe a quién.",
+        durationMs: 2800, minMs: 800, sound: "turn",
+      });
     }
   });
 }
@@ -900,6 +985,10 @@ function snapshotFor(room, player) {
     composition: room.compositionSummary(),
     voteRound: room.voteRound || 1,
     runoffCandidateIds: room.voteRound === 2 ? room.runoffCandidateIds : null,
+    // Solo el ultimo evento si es muy reciente: nada de avalancha al volver.
+    latestEventAnnouncement: room.lastEventAnnouncement &&
+      Date.now() - room.lastEventAnnouncement.ts < 8000
+      ? room.lastEventAnnouncement : null,
   };
   if (player) {
     snap.playerId = player.id;
@@ -969,6 +1058,13 @@ function startNightPhase(room) {
     room.nightState.elderCurseActive;
   room.nightState.goodActionsBlocked = !!cursed;
   if (cursed) sendSystemMessage(room, "🌀 Una maldicion anula las habilidades buenas esta noche.");
+  emitEventAnnouncement(room, {
+    kind: "night", icon: "🌙", kicker: `Noche ${room.nightCount}`,
+    title: "Cae la noche",
+    subtitle: "El pueblo duerme… y los malos despiertan.",
+    details: cursed ? ["🌀 Una maldición anula las habilidades buenas esta noche."] : [],
+    durationMs: 2200, minMs: 700, sound: "night", vibrate: true,
+  }, { subtitleFor: (viewer) => phaseSubtitle(room, viewer, "night") });
 
   room.alivePlayers().filter((p) => !p.isBot).forEach((player) => {
     if (canActAtNight(room, player) && player.socketId) {
@@ -1007,6 +1103,7 @@ function applyNightAttack(room, targetId, source, deaths, summaryParts) {
     room.knownGoodIds.add(targetId);
     room.knownGoodRoles[targetId] = "elder";
     summaryParts.push(`${victim.name} sobrevivió a un ataque: es el Anciano`);
+    (ns.announcementCards = ns.announcementCards || []).push(announcementCard(victim, "Sobrevive al ataque: es el Anciano"));
     sendSystemMessage(room, `🧓 ${victim.name} sobrevive al ataque nocturno: es el Anciano.`);
     return;
   }
@@ -1015,6 +1112,7 @@ function applyNightAttack(room, targetId, source, deaths, summaryParts) {
     room.knownGoodIds.add(targetId);
     room.knownGoodRoles[targetId] = victim.role.id;
     summaryParts.push(`${victim.name} sobrevivió a un ataque gracias a su armadura`);
+    (ns.announcementCards = ns.announcementCards || []).push(announcementCard(victim, "Sobrevive gracias a su armadura"));
     sendSystemMessage(room, `🛡️ ${victim.name} sobrevive al ataque gracias a su armadura.`);
     return;
   }
@@ -1022,6 +1120,7 @@ function applyNightAttack(room, targetId, source, deaths, summaryParts) {
     victim.role = require("./roles").ROLES.werewolf;
     room.knownEvilIds.add(targetId);
     summaryParts.push(`${victim.name} se transformó en Hombre Lobo`);
+    (ns.announcementCards = ns.announcementCards || []).push(announcementCard(victim, "Se ha transformado en Hombre Lobo"));
     if (victim.socketId) io.to(victim.socketId).emit("role_changed", { role: "werewolf", roleName: "Hombre Lobo", team: "evil" });
     sendSystemMessage(room, `🐺 Los lobos atacaron a ${victim.name} en la noche, pero se ha transformado en Hombre Lobo y ahora es parte de la manada.`);
     return;
@@ -1033,6 +1132,7 @@ function applyNightAttack(room, targetId, source, deaths, summaryParts) {
 // al linchar: cada muerte nueva puede arrastrar a otra.
 function processDeathChains(room, deaths, cause) {
   const queue = [...deaths];
+  const notes = room._chainNotes || (room._chainNotes = []);
   const processed = new Set();
   while (queue.length) {
     const deadPlayer = queue.shift();
@@ -1043,12 +1143,14 @@ function processDeathChains(room, deaths, cause) {
     const partnerId = room.getLoverPartner(deadPlayer.id);
     if (partnerId && room.players[partnerId] && room.players[partnerId].alive) {
       applyDeath(room, partnerId, deaths);
+      notes.push(`💔 ${room.players[partnerId].name} muere de pena junto a su amante.`);
       sendSystemMessage(room, `💔 ${room.players[partnerId].name} muere de pena junto a su amante.`);
     }
     const druidLinks = (room.nightState && room.nightState.druidLinks) || {};
     Object.entries(druidLinks).forEach(([druidId, linkedId]) => {
       if (druidId === deadPlayer.id && room.players[linkedId] && room.players[linkedId].alive) {
         applyDeath(room, linkedId, deaths);
+        notes.push(`🌿 La vida de ${room.players[linkedId].name} estaba vinculada a la del Druida y muere con él.`);
         sendSystemMessage(room, `🌿 La vida de ${room.players[linkedId].name} estaba vinculada a la del Druida y muere con el.`);
       }
     });
@@ -1057,10 +1159,12 @@ function processDeathChains(room, deaths, cause) {
       if (shot && room.players[shot.targetId] && room.players[shot.targetId].alive) {
         applyDeath(room, shot.targetId, deaths);
         addScore(room, deadPlayer.id, 2);
+        notes.push(`🏹 ${deadPlayer.name} (Cazador) disparó antes de morir y eliminó a ${shot.targetName}.`);
         sendSystemMessage(room, `${deadPlayer.name} (Cazador) disparó antes de morir y eliminó a ${shot.targetName}.`);
       }
     }
     if (cause === "night" && room.nightState.townCrierWatchId === deadPlayer.id) {
+      notes.push(`📢 El Pregonero revela: ${deadPlayer.name} era ${deadPlayer.role.name}.`);
       sendSystemMessage(room, `📢 El Pregonero revela: ${deadPlayer.name} era ${deadPlayer.role.name}.`);
     }
     for (let i = before; i < deaths.length; i++) queue.push(deaths[i]);
@@ -1223,11 +1327,15 @@ function resolveNight(room) {
       addScore(room, p.id, 2);
       recordHistory(room, "revive", `${revived.name} volvio de entre los muertos.`);
       summaryParts.push(`${revived.name} volvió de entre los muertos`);
+      (ns.announcementCards = ns.announcementCards || []).push(announcementCard(revived, "Vuelve de entre los muertos"));
       sendSystemMessage(room, `✨ Una fuerza misteriosa trae de vuelta a ${revived.name}.`);
     }
   });
 
+  room._chainNotes = [];
   processDeathChains(room, deaths, "night");
+  const chainNotes = room._chainNotes || [];
+  room._chainNotes = [];
 
   if (ns.cupidPair) {
     sendSystemMessage(room, "💕 Cupido ha unido dos corazones esta noche.");
@@ -1235,12 +1343,6 @@ function resolveNight(room) {
   if (ns.ravenMarkId && room.players[ns.ravenMarkId] && room.players[ns.ravenMarkId].alive) {
     sendSystemMessage(room, `🐦‍⬛ El Cuervo ha marcado a ${room.players[ns.ravenMarkId].name}: recibira +2 votos en la votacion de hoy.`);
   }
-  (ns.piperCharmedIds || []).forEach((tid) => {
-    const charmed = room.players[tid];
-    if (charmed && charmed.socketId && charmed.alive) {
-      io.to(charmed.socketId).emit("enchanted", {});
-    }
-  });
 
   if (deaths.length === 0) {
     sendSystemMessage(room, "☀️ Amanece. Nadie murió esta noche. El pueblo puede debatir.");
@@ -1254,6 +1356,60 @@ function resolveNight(room) {
     : "nadie murió";
   const extraSummary = summaryParts.length ? ` Además: ${summaryParts.join("; ")}.` : "";
   sendSystemMessage(room, `🌅 Resumen de la noche ${room.nightCount}: ${deathSummary}.${extraSummary}`);
+
+  const dawnDetails = [...chainNotes];
+  summaryParts.forEach((part) => dawnDetails.push(part + "."));
+  if (ns.cupidPair) dawnDetails.push("💕 Cupido ha unido dos corazones esta noche.");
+  if (ns.ravenMarkId && room.players[ns.ravenMarkId] && room.players[ns.ravenMarkId].alive) {
+    dawnDetails.push(`🐦‍⬛ El Cuervo ha marcado a ${room.players[ns.ravenMarkId].name}: recibirá +2 votos en la votación de hoy.`);
+  }
+  emitEventAnnouncement(room, {
+    kind: deaths.length ? "dawn_deaths" : "dawn_safe",
+    icon: deaths.length ? "💀" : "☀️",
+    kicker: `Amanece · Día ${room.dayNumber}`,
+    title: deaths.length === 1
+      ? `Ha muerto ${deaths[0].name}`
+      : deaths.length > 1 ? `Han muerto ${deaths.length} jugadores` : "Nadie murió esta noche",
+    subtitle: deaths.length
+      ? deaths.map((p) => `${p.name} era ${p.role.name}.`).join(" ")
+      : "El pueblo despierta completo. A debatir: ¿quién es el lobo?",
+    details: dawnDetails,
+    cards: [
+      ...deaths.map((p) => announcementCard(p, "Murió durante la noche")),
+      ...(ns.announcementCards || []).filter((c) => !deaths.some((p) => p.id === c.playerId)),
+    ],
+    durationMs: deaths.length ? 4200 + Math.min(1600, (deaths.length - 1) * 700 + dawnDetails.length * 250) : 3000,
+    minMs: deaths.length ? 1100 : 800,
+    sound: deaths.length ? "death" : "dawn", vibrate: true,
+  });
+  // Avisos privados despues del amanecer publico, para no adelantarlo.
+  if (ns.cupidPair) {
+    ns.cupidPair.forEach((pid) => {
+      const lover = room.players[pid];
+      const partner = room.players[pid === ns.cupidPair[0] ? ns.cupidPair[1] : ns.cupidPair[0]];
+      if (!lover || !lover.socketId || lover.isBot) return;
+      emitEventAnnouncement(room, {
+        kind: "lover", icon: "💕", kicker: "Solo para ti",
+        title: `Cupido te ha enamorado de ${partner ? partner.name : "alguien"}`,
+        subtitle: "Si uno de los dos muere, el otro muere de pena. Si sois los dos últimos, ganáis juntos.",
+        durationMs: 3600, minMs: 1000, sound: "turn", vibrate: true,
+      }, { onlyPlayerIds: [pid] });
+    });
+  }
+  (ns.piperCharmedIds || []).forEach((tid) => {
+    const charmed = room.players[tid];
+    if (charmed && charmed.socketId && charmed.alive) {
+      io.to(charmed.socketId).emit("enchanted", {});
+      if (!charmed.isBot) {
+        emitEventAnnouncement(room, {
+          kind: "enchanted", icon: "🪈", kicker: "Solo para ti",
+          title: "Una melodía te ha encantado",
+          subtitle: "El Flautista te ha encantado esta noche. No sabes quién es.",
+          durationMs: 3200, minMs: 900, sound: "turn", vibrate: true,
+        }, { onlyPlayerIds: [tid] });
+      }
+    }
+  });
 
   broadcastPlayerList(room);
   const winner = room.checkWinCondition();
@@ -1279,6 +1435,14 @@ function startDayPhaseAfterAnnouncement(room) {
   room.phase = "day";
   recordHistory(room, "day", `Amanece el dia ${room.dayNumber}: debate del pueblo.`);
   io.to(room.code).emit("phase_change", { phase: "day", dayNumber: room.dayNumber, durationMs: durations(room).day });
+  emitEventAnnouncement(room, {
+    kind: "debate", icon: "☀️", kicker: `Día ${room.dayNumber}`,
+    title: "Empieza el debate",
+    subtitle: `Tenéis ${Math.round(durations(room).day / 1000)} segundos para encontrar al lobo.`,
+    durationMs: 1900, minMs: 650, sound: "day",
+  }, { subtitleFor: (viewer) => viewer && viewer.alive
+    ? `Tenéis ${Math.round(durations(room).day / 1000)} segundos. Debate con el pueblo y busca al lobo.`
+    : phaseSubtitle(room, viewer, "day") });
 
   broadcastPlayerList(room);
 
@@ -1298,6 +1462,14 @@ function startVotingPhase(room) {
   recordHistory(room, "voting", `Votacion del dia ${room.dayNumber}.`);
   io.to(room.code).emit("phase_change", { phase: "voting", dayNumber: room.dayNumber, durationMs: durations(room).voting, round: 1, candidateIds: null });
   sendSystemMessage(room, "🗳️ Comienza la votación. Elige a quien crees que es un lobo.");
+  emitEventAnnouncement(room, {
+    kind: "voting", icon: "🗳️", kicker: `Día ${room.dayNumber}`,
+    title: "¡Hora de votar!",
+    subtitle: `Tenéis ${Math.round(durations(room).voting / 1000)} segundos. Elige a quien crees que es un lobo.`,
+    durationMs: 2100, minMs: 700, sound: "voting", vibrate: true,
+  }, { subtitleFor: (viewer) => viewer && viewer.alive
+    ? `Te toca votar: tienes ${Math.round(durations(room).voting / 1000)} segundos. Al cerrarse el aviso, toca una carta.`
+    : phaseSubtitle(room, viewer, "voting") });
   broadcastVoteTally(room);
 
   setPhaseTimer(room, durations(room).voting, () => resolveVoting(room), "resolve_voting");
@@ -1340,6 +1512,12 @@ function annulVoting(room, judge) {
   });
   recordHistory(room, "vote_annulled", "El Juez anulo la votacion: nadie fue linchado.");
   sendSystemMessage(room, "⚖️ El Juez anula la votacion: nadie es linchado hoy.");
+  emitEventAnnouncement(room, {
+    kind: "vote_annulled", icon: "⚖️", kicker: "Fin de la votación",
+    title: "El Juez anula la votación",
+    subtitle: "Nadie es linchado hoy. El pueblo se va a dormir sin culpable.",
+    durationMs: 3400, minMs: 900, sound: "voting", vibrate: true,
+  });
   broadcastPlayerList(room);
   const winner = room.checkWinCondition();
   room.winner = winner || null;
@@ -1366,6 +1544,17 @@ function startRunoffPhase(room, candidateIds) {
   });
   recordHistory(room, "runoff", `Empate entre ${names}: segunda ronda de desempate.`);
   sendSystemMessage(room, `⚖️ Empate entre ${names}. Segunda ronda corta: solo se puede votar a los empatados. Si vuelve a haber empate, nadie muere.`);
+  emitEventAnnouncement(room, {
+    kind: "runoff", icon: "⚖️", kicker: "Empate en la votación",
+    title: "Segunda ronda de desempate",
+    subtitle: `Empate entre ${names}. Tenéis ${Math.round(durationMs / 1000)} segundos y solo se puede votar a los empatados.`,
+    details: ["Si vuelve a haber empate, nadie muere."],
+    cards: candidateIds.map((id) => {
+      const p = room.players[id];
+      return p ? { playerId: p.id, name: p.name, roleId: null, roleName: "Carta tapada", team: "good", cause: "Empatado en la votación", covered: true } : null;
+    }).filter(Boolean),
+    durationMs: 3000, minMs: 900, sound: "voting", vibrate: true,
+  });
   broadcastVoteTally(room);
   setPhaseTimer(room, durationMs, () => resolveVoting(room), "resolve_voting");
   runBotVotes(room);
@@ -1412,9 +1601,16 @@ function resolveVoting(room) {
     return startRunoffPhase(room, tiedIds);
   }
 
+  let voteOutcome = null;
   if (lynchedId && room.dayState.lynchImmuneId === lynchedId) {
+    const protectedPlayer = room.players[lynchedId];
     sendSystemMessage(room, "🌀 Una fuerza oscura protege al acusado. El linchamiento no tiene efecto.");
     addScore(room, room.dayState.protectedBy, 2);
+    voteOutcome = {
+      kind: "lynch_blocked", icon: "🌀", title: "El linchamiento no tiene efecto",
+      subtitle: `Una fuerza oscura protege a ${protectedPlayer.name}. Nadie muere.`,
+      cards: [{ playerId: protectedPlayer.id, name: protectedPlayer.name, roleId: null, roleName: "Carta tapada", team: "good", cause: "Protegido del linchamiento", covered: true }],
+    };
     lynchedId = null;
   }
   if (lynchedId && room.players[lynchedId]) {
@@ -1432,22 +1628,54 @@ function resolveVoting(room) {
       room.knownGoodIds.add(target.id);
       room.knownGoodRoles[target.id] = target.role.id;
       sendSystemMessage(room, `👑 ${target.name} revela ser la Princesa y sobrevive al linchamiento.`);
+      voteOutcome = {
+        kind: "reveal", icon: "👑", title: `${target.name} es la Princesa`,
+        subtitle: "Revela su carta y sobrevive al linchamiento.",
+        cards: [announcementCard(target, "Sobrevive al linchamiento")],
+      };
     } else {
       const deaths = [];
       applyDeath(room, lynchedId, deaths);
       sendSystemMessage(room, `⚖️ ${target.name} fue linchado por el pueblo. Su rol era: ${target.role.name}.`);
+      const voteDetails = [];
 
       if (target.role.id === "siren") room.nightState.sirenCurseActive = true;
       if (target.role.id === "king") room.nightState.kingCurseActive = true;
       if (target.role.id === "elder") {
         room.nightState.elderCurseActive = true;
         sendSystemMessage(room, "🧓 El pueblo lincho al Anciano: las habilidades buenas se anulan la noche siguiente.");
+        voteDetails.push("🧓 El pueblo linchó al Anciano: las habilidades buenas se anulan la noche siguiente.");
       }
+      if (target.role.id === "siren") voteDetails.push("🧜‍♀️ La Sirena ha sido linchada: las habilidades buenas se anulan la noche siguiente.");
+      if (target.role.id === "king") voteDetails.push("👑 El Rey ha sido linchado: las habilidades buenas se anulan la noche siguiente.");
       // Cadenas completas tambien al linchar (amantes, Druida, Cazador).
+      room._chainNotes = [];
       processDeathChains(room, deaths, "lynch");
+      voteDetails.push(...(room._chainNotes || []));
+      room._chainNotes = [];
+      voteOutcome = {
+        kind: "lynch", icon: "⚖️",
+        title: deaths.length > 1 ? `${target.name} ha sido linchado… y no cae solo` : `${target.name} ha sido linchado`,
+        subtitle: deaths.map((p) => `${p.name} era ${p.role.name}.`).join(" "),
+        details: voteDetails,
+        cards: deaths.map((p) => announcementCard(p, p.id === target.id ? "Linchado por el pueblo" : "Muere en la cadena")),
+      };
     }
-  } else {
+  } else if (!voteOutcome) {
     sendSystemMessage(room, "🤷 El pueblo no logra ponerse de acuerdo. Nadie es linchado.");
+    voteOutcome = {
+      kind: "no_lynch", icon: "🤷", title: "Nadie es linchado",
+      subtitle: (room.voteRound || 1) === 2
+        ? "Segundo empate: el pueblo no logra ponerse de acuerdo y nadie muere."
+        : "El pueblo no logra ponerse de acuerdo. Nadie muere hoy.",
+    };
+  }
+  if (voteOutcome) {
+    emitEventAnnouncement(room, {
+      kicker: "Fin de la votación", durationMs: voteOutcome.cards ? 4300 : 3200,
+      minMs: 1000, sound: voteOutcome.kind === "lynch" ? "death" : "voting", vibrate: true,
+      ...voteOutcome,
+    });
   }
 
   recordHistory(room, "vote_result", lynchedId && room.players[lynchedId]
@@ -1493,6 +1721,18 @@ function endGame(room, winner) {
   room.mvp = ranked.length ? ranked[0] : null;
 
   recordHistory(room, "game_over", winnerLabels[winner] || "La partida ha terminado.");
+  const winnerTitles = {
+    good: "¡El pueblo ha ganado!", evil: "¡Los malos han ganado!",
+    jester: "¡El Bufón ha ganado!", lovers: "¡Los Amantes han ganado!",
+    piper: "¡El Flautista ha ganado!", white_wolf: "¡El Lobo blanco ha ganado!",
+  };
+  emitEventAnnouncement(room, {
+    kind: "game_over", icon: "🏁", kicker: "Fin de la partida",
+    title: winnerTitles[winner] || "La partida ha terminado",
+    subtitle: winnerLabels[winner] || "La partida ha terminado.",
+    details: room.mvp ? [`⭐ MVP de la partida: ${room.mvp.name} (${room.mvp.score} puntos).`] : [],
+    durationMs: 4600, minMs: 1200, sound: "win", vibrate: true,
+  });
   io.to(room.code).emit("game_over", gameOverPayload(room));
   broadcastPublicRooms();
   persistSoon(room);
@@ -1713,7 +1953,18 @@ io.on("connection", (socket) => {
       applyDeath(room, target.id, deaths, "expulsion del anfitrion");
       if (wasJester) room.jesterEliminated = false;
       sendSystemMessage(room, `🚪 ${target.name} fue expulsado por el anfitrion y muere. Su rol era: ${target.role.name}.`);
+      room._chainNotes = [];
       processDeathChains(room, deaths, "kick");
+      const kickNotes = room._chainNotes || [];
+      room._chainNotes = [];
+      emitEventAnnouncement(room, {
+        kind: "expelled_death", icon: "🚪", kicker: "Expulsión del anfitrión",
+        title: `${target.name} ha sido expulsado y muere`,
+        subtitle: deaths.map((p) => `${p.name} era ${p.role.name}.`).join(" "),
+        details: kickNotes,
+        cards: deaths.map((p) => announcementCard(p, p.id === target.id ? "Expulsado por el anfitrión" : "Muere en la cadena")),
+        durationMs: 4200, minMs: 1000, sound: "death", vibrate: true,
+      });
       if (wasJester) room.jesterEliminated = false;
     } else {
       sendSystemMessage(room, `🚪 ${target.name} fue expulsado de la sala.`);
@@ -1803,6 +2054,8 @@ io.on("connection", (socket) => {
       delete room.spectators[spec.id];
     });
     room.resetForRematch();
+    room.lastEventAnnouncement = null;
+    room.eventSeq = 0;
     io.to(room.code).emit("rematch_reset", {});
     broadcastPlayerList(room);
     broadcastRoomSettings(room);
@@ -1825,8 +2078,17 @@ io.on("connection", (socket) => {
 
     room.winner = null;
     room.assignRoles();
+    room.eventSeq = 0;
+    room.lastEventAnnouncement = null;
     room.playerList().filter((p) => !p.isBot && p.socketId).forEach((p) => {
       io.to(p.socketId).emit("role_assigned", rolePayload(room, p));
+      emitEventAnnouncement(room, {
+        kind: "game_start", icon: "🎮", kicker: "La partida ha comenzado",
+        title: "Tu carta te espera",
+        subtitle: "Tócala en privado para revelar tu rol. Que nadie mire.",
+        cards: [{ playerId: p.id, name: p.name, roleId: null, roleName: "Tu rol, en secreto", team: "good", cause: "Toca tu carta para revelarla", covered: true }],
+        durationMs: 2600, minMs: 800, sound: "day", vibrate: true,
+      }, { onlyPlayerIds: [p.id] });
     });
     broadcastPlayerList(room); // paquete 7: cartas segun quien mira (manada incluida)
 
@@ -1904,10 +2166,36 @@ io.on("connection", (socket) => {
       room.knownGoodRoles[targetId] = room.players[targetId].role.id;
       addScore(room, player.id, 1);
       sendSystemMessage(room, `🧙 La Bruja revela que ${result.targetName} es ${result.roleName}.`);
+    emitEventAnnouncement(room, {
+      kind: "reveal", icon: "🧙", kicker: "Revelación pública",
+      title: `${result.targetName} es ${result.roleName}`,
+      subtitle: "La Bruja ha revelado su carta frente a todo el pueblo.",
+      cards: [announcementCard(room.players[targetId], "Carta revelada por la Bruja")],
+      durationMs: 3400, minMs: 900, sound: "turn", vibrate: true,
+    });
+      emitEventAnnouncement(room, {
+        kind: "reveal", icon: "🧙", kicker: "Revelación pública",
+        title: `${result.targetName} es ${result.roleName}`,
+        subtitle: "La Bruja ha revelado su carta frente a todo el pueblo.",
+        cards: [announcementCard(room.players[targetId], "Carta revelada por la Bruja")],
+        durationMs: 3400, minMs: 900, sound: "turn", vibrate: true,
+      });
     }
     if (result.type === "wolf_shaman_protect") {
       room.dayState.protectedBy = player.id;
       sendSystemMessage(room, "El Chamán Lobo ha protegido a alguien del linchamiento de hoy.");
+    emitEventAnnouncement(room, {
+      kind: "protection", icon: "🪶", kicker: "Protección oculta",
+      title: "Alguien está protegido",
+      subtitle: "El Chamán Lobo ha protegido a un jugador del linchamiento de hoy. No se sabe a quién.",
+      durationMs: 2800, minMs: 800, sound: "turn",
+    });
+      emitEventAnnouncement(room, {
+        kind: "protection", icon: "🪶", kicker: "Protección oculta",
+        title: "Alguien está protegido",
+        subtitle: "El Chamán Lobo ha protegido a un jugador del linchamiento de hoy. No se sabe a quién.",
+        durationMs: 2800, minMs: 800, sound: "turn",
+      });
     }
   });
 

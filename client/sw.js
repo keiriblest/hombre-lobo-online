@@ -1,4 +1,4 @@
-/* Hombre Lobo Online - service worker (Paquete 7)
+/* Hombre Lobo Online - service worker (Paquete 8)
    Estrategia segura:
    - Solo cachea el shell estatico versionado (HTML/CSS/JS/iconos/manifest/offline).
    - NUNCA cachea Socket.IO (/socket.io/), peticiones no-GET ni respuestas de red dinamicas.
@@ -7,7 +7,7 @@
    - Estaticos: cache primero con revalidacion en segundo plano.
    - Al activar una version nueva: skipWaiting + clients.claim y borrado de
      caches viejas, para no quedarse en una version antigua. */
-const CACHE = "hombre-lobo-shell-v7";
+const CACHE = "hombre-lobo-shell-v8";
 const SHELL = [
   "/",
   "/index.html",

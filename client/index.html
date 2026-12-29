@@ -332,6 +332,20 @@
   <ul id="moderation-list" class="player-list"></ul>
 </div>
 
+<!-- Paquete 8: anuncio de evento a pantalla completa (bloqueante, en cola) -->
+<div id="event-overlay" class="event-overlay hidden" role="alertdialog" aria-modal="true" aria-labelledby="event-overlay-title" aria-describedby="event-overlay-subtitle" tabindex="-1">
+  <div class="event-overlay-box">
+    <div id="event-overlay-icon" class="event-overlay-icon" aria-hidden="true">📢</div>
+    <p id="event-overlay-kicker" class="event-overlay-kicker"></p>
+    <h2 id="event-overlay-title" class="event-overlay-title"></h2>
+    <p id="event-overlay-subtitle" class="event-overlay-subtitle"></p>
+    <div id="event-overlay-cards" class="event-overlay-cards"></div>
+    <div id="event-overlay-details" class="event-overlay-details"></div>
+    <div class="event-overlay-progress" aria-hidden="true"><span id="event-overlay-progress-bar"></span></div>
+    <p id="event-overlay-hint" class="event-overlay-hint">Espera un momento…</p>
+  </div>
+</div>
+
 <script src="/socket.io/socket.io.js"></script>
 <script src="js/qrcode.js"></script>
 <script src="js/roleAssets.js"></script>

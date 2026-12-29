@@ -40,6 +40,9 @@ let state = {
   knownAlignmentById: {}, // bandos que YO descubri (Vidente/Nina)
   votePendingIds: [],
   myCardCovered: false,
+  eventQueue: [], // paquete 8: anuncios grandes en cola, uno tras otro
+  activeEvent: null,
+  seenEventIds: new Set(),
 };
 
 function showScreen(id) {
@@ -585,6 +588,7 @@ socket.on("session_issued", (session) => {
 });
 
 socket.on("room_closed", () => {
+  clearEventAnnouncements();
   clearSession();
   state.code = null; state.myId = null;
   showScreen("screen-lobby");
@@ -683,7 +687,8 @@ function applySnapshot(snap) {
   state.runoffCandidateIds = snap.runoffCandidateIds || null;
   if (snap.phase === "lobby") { document.body.dataset.phase = "lobby"; enterRoomScreen(); return; }
   if (snap.phase === "ended" && snap.gameOver) { handleGameOver(snap.gameOver); return; }
-  applyPhaseChange({ phase: snap.phase, dayNumber: snap.dayNumber, durationMs: snap.durationMs, round: snap.voteRound, candidateIds: snap.runoffCandidateIds });
+  applyPhaseChange({ phase: snap.phase, dayNumber: snap.dayNumber, durationMs: snap.durationMs, round: snap.voteRound, candidateIds: snap.runoffCandidateIds }, { fromSnapshot: true });
+  if (snap.latestEventAnnouncement) enqueueEventAnnouncement(snap.latestEventAnnouncement);
   if (snap.voteTally) { state.voteTally = snap.voteTally; updateVoteBadges(); }
   if (snap.votePending) renderVotePending(snap.votePending, snap.voteRound);
   if (snap.wolfVoteTally) state.wolfVoteTally = snap.wolfVoteTally;
@@ -803,6 +808,7 @@ document.getElementById("btn-close-history").addEventListener("click", () => {
   document.getElementById("history-drawer").classList.add("hidden");
 });
 socket.on("kicked", ({ message }) => {
+  clearEventAnnouncements();
   clearSession();
   try { sessionStorage.setItem("hombreLoboKicked", message || "Te han expulsado de la sala."); } catch (e) {}
   window.location.reload();
@@ -1339,10 +1345,189 @@ function renderAnnouncementHistory() {
   });
 }
 
+
+// --- Paquete 8: anuncios de evento a pantalla completa ---
+// Cola bloqueante: un anuncio cada vez, sin pisarse ni perderse. El
+// temporizador de fase sigue corriendo en el servidor, asi que los de fase
+// son breves y se pueden avanzar con un toque tras un minimo corto.
+let eventOverlayTimer = null;
+let eventOverlayTick = null;
+let eventOverlayStartedAt = 0;
+let eventOverlayLeaving = false;
+
+function eventDurationMs(event) {
+  if (event.durationMs) return Math.max(1400, Math.min(7000, event.durationMs));
+  const textLen = `${event.title || ""} ${event.subtitle || ""}`.length;
+  return Math.max(2000, Math.min(5000, 1800 + textLen * 18));
+}
+function enqueueEventAnnouncement(event) {
+  if (!event || !event.title) return;
+  if (event.id) {
+    if (state.seenEventIds.has(event.id)) return;
+    state.seenEventIds.add(event.id);
+    if (state.seenEventIds.size > 300) {
+      state.seenEventIds = new Set([...state.seenEventIds].slice(-150));
+    }
+  }
+  // Si por una reconexion rara se acumulan muchos, se descartan solo avisos
+  // de fase viejos; muertes/resultados nunca se pierden.
+  if (state.eventQueue.length >= 10) {
+    const idx = state.eventQueue.findIndex((e) =>
+      ["night", "debate", "voting", "game_start"].includes(e.kind));
+    if (idx >= 0) state.eventQueue.splice(idx, 1);
+  }
+  state.eventQueue.push(event);
+  showNextEventAnnouncement();
+}
+socket.on("event_announcement", enqueueEventAnnouncement);
+
+function buildEventCard(card) {
+  const wrap = document.createElement("div");
+  wrap.className = "event-card" + (card.team === "evil" ? " card-evil" : " card-good") + (card.covered ? " covered" : "");
+  const flip = document.createElement("div"); flip.className = "event-card-flip";
+  const inner = document.createElement("div"); inner.className = "event-card-inner";
+  const back = document.createElement("div"); back.className = "event-card-back";
+  const moon = document.createElement("span"); moon.className = "seat-back-moon";
+  const backTitle = document.createElement("span"); backTitle.className = "seat-back-title";
+  backTitle.textContent = "Hombre Lobo";
+  back.appendChild(moon); back.appendChild(backTitle);
+  const face = document.createElement("div"); face.className = "event-card-face";
+  const img = document.createElement("img"); img.className = "event-card-img"; img.alt = "";
+  const fallback = document.createElement("div"); fallback.className = "event-card-fallback hidden";
+  const emoji = document.createElement("span"); fallback.appendChild(emoji);
+  const role = document.createElement("div"); role.className = "event-card-role";
+  role.textContent = card.roleName || "Sin rol";
+  face.appendChild(img); face.appendChild(fallback); face.appendChild(role);
+  inner.appendChild(back); inner.appendChild(face); flip.appendChild(inner);
+  wrap.appendChild(flip);
+  const name = document.createElement("div"); name.className = "event-card-name";
+  name.textContent = card.name || "";
+  wrap.appendChild(name);
+  if (card.cause) {
+    const cause = document.createElement("div"); cause.className = "event-card-cause";
+    cause.textContent = card.cause;
+    wrap.appendChild(cause);
+  }
+  if (card.covered || !card.roleId) {
+    img.classList.add("hidden");
+    fallback.classList.remove("hidden");
+    emoji.textContent = "🌕";
+  } else {
+    applyRoleCardVisual(img, fallback, emoji, card.roleId);
+  }
+  return wrap;
+}
+
+function showNextEventAnnouncement() {
+  if (state.activeEvent || eventOverlayLeaving) return;
+  const event = state.eventQueue.shift();
+  if (!event) return;
+  state.activeEvent = event;
+  const overlay = document.getElementById("event-overlay");
+  if (!overlay) { state.activeEvent = null; return; }
+
+  const mineDead = (event.cards || []).some((c) => c.playerId && c.playerId === state.myId);
+  const title = mineDead && ["dawn_deaths", "lynch", "expelled_death"].includes(event.kind)
+    ? "Has muerto" : event.title;
+  document.getElementById("event-overlay-icon").textContent = event.icon || "📢";
+  document.getElementById("event-overlay-kicker").textContent = event.kicker || "Ha pasado algo";
+  document.getElementById("event-overlay-title").textContent = title;
+  document.getElementById("event-overlay-subtitle").textContent = event.subtitle || "";
+
+  const cardsBox = document.getElementById("event-overlay-cards");
+  cardsBox.textContent = "";
+  (event.cards || []).forEach((card) => cardsBox.appendChild(buildEventCard(card)));
+  const detailsBox = document.getElementById("event-overlay-details");
+  detailsBox.textContent = "";
+  (event.details || []).forEach((line) => {
+    const row = document.createElement("div");
+    row.textContent = line;
+    detailsBox.appendChild(row);
+  });
+
+  const duration = eventDurationMs(event);
+  const minMs = Math.max(450, Math.min(event.minMs || 800, duration - 250));
+  event.minMsResolved = minMs;
+  const hint = document.getElementById("event-overlay-hint");
+  const bar = document.getElementById("event-overlay-progress-bar");
+  overlay.classList.remove("hidden", "leaving", "ready");
+  document.body.classList.add("event-overlay-open");
+  eventOverlayStartedAt = Date.now();
+  requestAnimationFrame(() => {
+    overlay.classList.add("visible");
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    setTimeout(() => {
+      cardsBox.querySelectorAll(".event-card").forEach((el) => el.classList.add("revealed"));
+    }, reduced ? 0 : 420);
+    try { overlay.focus({ preventScroll: true }); } catch (e) {}
+  });
+  if (event.sound) playSound(event.sound);
+  if (event.vibrate && navigator.vibrate) navigator.vibrate([90, 45, 90]);
+
+  const paint = () => {
+    const elapsed = Date.now() - eventOverlayStartedAt;
+    const left = Math.max(0, duration - elapsed);
+    if (bar) bar.style.transform = `scaleX(${duration ? left / duration : 0})`;
+    const ready = elapsed >= minMs;
+    overlay.classList.toggle("ready", ready);
+    hint.textContent = ready
+      ? `Toca para continuar${state.eventQueue.length ? ` · quedan ${state.eventQueue.length} aviso${state.eventQueue.length === 1 ? "" : "s"}` : ""}`
+      : "Espera un momento…";
+  };
+  paint();
+  clearInterval(eventOverlayTick);
+  eventOverlayTick = setInterval(paint, 100);
+  clearTimeout(eventOverlayTimer);
+  eventOverlayTimer = setTimeout(() => dismissEventAnnouncement(true), duration);
+}
+
+function dismissEventAnnouncement(force) {
+  const event = state.activeEvent;
+  if (!event || eventOverlayLeaving) return;
+  if (!force && Date.now() - eventOverlayStartedAt < (event.minMsResolved || 800)) return;
+  eventOverlayLeaving = true;
+  clearTimeout(eventOverlayTimer);
+  clearInterval(eventOverlayTick);
+  const overlay = document.getElementById("event-overlay");
+  overlay.classList.add("leaving");
+  overlay.classList.remove("visible");
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  setTimeout(() => {
+    overlay.classList.add("hidden");
+    overlay.classList.remove("leaving", "ready");
+    document.body.classList.remove("event-overlay-open");
+    state.activeEvent = null;
+    eventOverlayLeaving = false;
+    showNextEventAnnouncement();
+  }, reduced ? 0 : 220);
+}
+function clearEventAnnouncements() {
+  state.eventQueue = [];
+  clearTimeout(eventOverlayTimer);
+  clearInterval(eventOverlayTick);
+  state.activeEvent = null;
+  eventOverlayLeaving = false;
+  const overlay = document.getElementById("event-overlay");
+  if (overlay) overlay.classList.add("hidden");
+  document.body.classList.remove("event-overlay-open");
+}
+(function initEventOverlay() {
+  const overlay = document.getElementById("event-overlay");
+  if (!overlay) return;
+  overlay.addEventListener("click", () => dismissEventAnnouncement(false));
+  overlay.addEventListener("keydown", (e) => {
+    if (["Enter", " ", "Escape"].includes(e.key)) {
+      e.preventDefault();
+      dismissEventAnnouncement(false);
+    }
+  });
+})();
+
 let phaseInterval = null;
 
-socket.on("phase_change", applyPhaseChange);
-function applyPhaseChange({ phase, dayNumber, durationMs, round, candidateIds }) {
+socket.on("phase_change", (payload) => applyPhaseChange(payload));
+function applyPhaseChange({ phase, dayNumber, durationMs, round, candidateIds }, options) {
+  const fromSnapshot = !!(options && options.fromSnapshot);
   state.phaseCount += 1;
   showScreen("screen-game");
   document.body.dataset.phase = phase;
@@ -1363,7 +1548,11 @@ function applyPhaseChange({ phase, dayNumber, durationMs, round, candidateIds })
       : ["🗳️", "Hora de votar. Elige a quien crees que es un lobo."],
   }[phase];
   if (narrator) pushAnnouncement(narrator[1], narrator[0]);
-  playSound(phase === "night" ? "night" : phase === "day" ? "dawn" : phase === "voting" ? "voting" : "day");
+  // El sonido va sincronizado con el anuncio grande (event_announcement).
+  // Al reconectar no se reproduce la fase como si acabara de pasar.
+  if (fromSnapshot) {
+    // sin sonido ni overlay de fase: solo el ultimo evento reciente, si lo hay
+  }
   if (phase !== "voting") {
     renderVotePending(null);
     document.getElementById("btn-judge-annul").classList.add("hidden");
@@ -1577,9 +1766,9 @@ socket.on("chat_message", (msg) => {
   addChatLine(msg.author, msg.text, kind);
 
   if (kind === "system") {
+    // Historial/feed como siempre; el anuncio grande y su sonido llegan
+    // estructurados por event_announcement, sin duplicar.
     pushAnnouncement(msg.text, pickAnnouncementIcon(msg.text));
-    if (msg.text.includes("Resumen de la noche")) playSound("dawn");
-    else if (msg.text.includes("fue linchado") || msg.text.includes("Su rol era")) playSound("death");
     return;
   }
 
@@ -1633,7 +1822,9 @@ function handleGameOver({ winner, roles, gameId, mvp, history }) {
   clearInterval(phaseInterval);
   document.body.dataset.phase = "ended";
   renderVotePending(null);
-  playSound("win");
+  // El sonido de victoria suena con el anuncio grande de fin de partida.
+  // Si se entra ya terminada (reconexion), no hay anuncio: suena aqui.
+  if (!state.activeEvent && state.eventQueue.length === 0) playSound("win");
   const stats = recordGameStats(winner, gameId, mvp);
   renderStats(stats);
   const profile = recordProfileStats(winner, gameId, mvp, roles);
@@ -1710,6 +1901,8 @@ document.getElementById("btn-rematch").addEventListener("click", () => {
 });
 
 socket.on("rematch_reset", () => {
+  clearEventAnnouncements();
+  state.seenEventIds.clear();
   state.knownRoleById = {}; state.knownAlignmentById = {}; state.votePendingIds = []; state.myCardCovered = false;
   document.body.dataset.phase = "lobby";
   renderVotePending(null);
