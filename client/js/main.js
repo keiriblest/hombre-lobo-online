@@ -5,6 +5,8 @@ const STORAGE_KEY = "hombreLoboProfile";
 const SESSION_KEY = "hombreLoboSession"; // {code, playerId, token} para reconectar
 const SOUND_KEY = "hombreLoboSound";
 const STATS_PREFIX = "hombreLoboStats:";
+const PROFILE_STATS_KEY = "hombreLoboProfileStats";
+const LAST_HISTORY_KEY = "hombreLoboLastHistory";
 
 let state = {
   code: null,
@@ -29,6 +31,9 @@ let state = {
   voteRound: 1,
   runoffCandidateIds: null,
   soundOn: localStorage.getItem(SOUND_KEY) !== "off",
+  isPublic: false,
+  hasPassword: false,
+  muted: false,
   lastVibratedFor: null,
   phaseCount: 0,
 };
@@ -276,6 +281,139 @@ function renderStats(stats) {
     (topMvp ? ` · MVP más repetido: ${topMvp[0]} (${topMvp[1]})` : "");
 }
 
+// --- Paquete 6: perfil entre salas y logros (solo en este navegador) ---
+const ACHIEVEMENTS = {
+  first_win: "🏆 Primera victoria",
+  win_good: "🌅 Defensor del pueblo",
+  win_evil: "🐺 Noche de lobos",
+  win_jester: "🃏 El Bufón se sale con la suya",
+  win_lovers: "💕 Amor hasta el final",
+  win_piper: "🪈 Solo queda la melodía",
+  win_white_wolf: "🤍 El último lobo",
+  mvp_1: "⭐ MVP",
+  mvp_3: "🌟 MVP por triplicado",
+  games_10: "🎲 Veterano del pueblo (10 partidas)",
+};
+function loadProfileStats() {
+  const fallback = { games: 0, wins: 0, winsByTeam: { good: 0, evil: 0, solo: 0, lovers: 0 },
+    winsByRole: {}, mvpCount: 0, achievements: {}, lastGameId: null };
+  try { return { ...fallback, ...(JSON.parse(localStorage.getItem(PROFILE_STATS_KEY)) || {}) }; }
+  catch (e) { return fallback; }
+}
+function didIWin(winner, me) {
+  if (!me) return false;
+  if (winner === "lovers") return !!me.isLover;
+  if (winner === "jester") return me.roleId === "jester";
+  if (winner === "piper") return me.roleId === "piper";
+  if (winner === "white_wolf") return me.roleId === "white_wolf";
+  if (winner === "good") return me.team === "good" && !["jester", "piper"].includes(me.roleId);
+  if (winner === "evil") return me.team === "evil";
+  return false;
+}
+function recordProfileStats(winner, gameId, mvp, roles) {
+  const stats = loadProfileStats();
+  const me = (roles || []).find((r) => r.playerId && r.playerId === state.myId);
+  if (!me || state.isSpectator) return { stats, newAchievements: [] };
+  if (gameId && stats.lastGameId === gameId) return { stats, newAchievements: [] };
+  stats.games += 1;
+  const won = didIWin(winner, me);
+  if (won) {
+    stats.wins += 1;
+    const bucket = winner === "lovers" ? "lovers"
+      : ["jester", "piper", "white_wolf"].includes(winner) ? "solo" : winner;
+    if (stats.winsByTeam[bucket] !== undefined) stats.winsByTeam[bucket] += 1;
+    if (me.roleId) stats.winsByRole[me.roleId] = (stats.winsByRole[me.roleId] || 0) + 1;
+  }
+  const iAmMvp = !!(mvp && mvp.playerId && mvp.playerId === state.myId);
+  if (iAmMvp) stats.mvpCount += 1;
+  const unlock = [];
+  const grant = (id, condition) => {
+    if (condition && !stats.achievements[id]) { stats.achievements[id] = Date.now(); unlock.push(id); }
+  };
+  grant("first_win", won);
+  grant("win_good", winner === "good" && won);
+  grant("win_evil", winner === "evil" && won);
+  grant("win_jester", winner === "jester" && won);
+  grant("win_lovers", winner === "lovers" && won);
+  grant("win_piper", winner === "piper" && won);
+  grant("win_white_wolf", winner === "white_wolf" && won);
+  grant("mvp_1", iAmMvp);
+  grant("mvp_3", stats.mvpCount >= 3);
+  grant("games_10", stats.games >= 10);
+  stats.lastGameId = gameId || null;
+  try { localStorage.setItem(PROFILE_STATS_KEY, JSON.stringify(stats)); } catch (e) {}
+  return { stats, newAchievements: unlock };
+}
+function renderProfileStats(stats) {
+  const achieved = Object.keys(stats.achievements || {});
+  const topRole = Object.entries(stats.winsByRole || {}).sort((a, b) => b[1] - a[1])[0];
+  const text = stats.games
+    ? `Tu perfil en este navegador: ${stats.games} partida(s) · ${stats.wins} victoria(s) ` +
+      `(pueblo ${stats.winsByTeam.good} · malos ${stats.winsByTeam.evil} · en solitario ${stats.winsByTeam.solo} · amantes ${stats.winsByTeam.lovers}) · ` +
+      `MVP ${stats.mvpCount} vez/veces` +
+      (topRole ? ` · rol con más victorias: ${ROLE_NAME_ES[topRole[0]] || topRole[0]} (${topRole[1]})` : "") +
+      (achieved.length ? ` · Logros: ${achieved.map((id) => ACHIEVEMENTS[id] || id).join(" · ")}` : "")
+    : "Tu perfil: aún no has terminado ninguna partida en este navegador.";
+  ["profile-stats", "end-profile"].forEach((id) => {
+    const box = document.getElementById(id);
+    if (box) box.textContent = text;
+  });
+}
+// --- Paquete 6: historial de la ultima partida en este navegador ---
+function loadLastHistory() {
+  try { return JSON.parse(localStorage.getItem(LAST_HISTORY_KEY)); } catch (e) { return null; }
+}
+function saveLastHistory(history) {
+  if (!history || !history.gameId) return;
+  try { localStorage.setItem(LAST_HISTORY_KEY, JSON.stringify(history)); } catch (e) {}
+  refreshLastHistoryButtons();
+}
+function refreshLastHistoryButtons() {
+  const has = !!loadLastHistory();
+  ["btn-last-history-lobby", "btn-last-history-room"].forEach((id) => {
+    const btn = document.getElementById(id);
+    if (btn) btn.classList.toggle("hidden", !has);
+  });
+}
+const HISTORY_ICONS = { game_started: "🎮", night: "🌙", night_summary: "🌅", day: "☀️",
+  voting: "🗳️", runoff: "⚖️", vote_result: "⚖️", vote_annulled: "⚖️", death: "💀",
+  revive: "✨", game_over: "🏁" };
+function renderHistoryInto(box, history) {
+  if (!box) return;
+  box.textContent = "";
+  if (!history) {
+    const p = document.createElement("p");
+    p.className = "hint"; p.textContent = "Todavía no hay historial guardado.";
+    box.appendChild(p);
+    return;
+  }
+  (history.events || []).forEach((event) => {
+    const row = document.createElement("div");
+    row.className = "history-item";
+    row.textContent = `${HISTORY_ICONS[event.type] || "•"} ${event.text}`;
+    box.appendChild(row);
+  });
+  (history.votes || []).forEach((round) => {
+    const row = document.createElement("div");
+    row.className = "history-item history-votes";
+    const detail = round.votes.map((v) => `${v.voter} → ${v.target}`).join(", ");
+    const counts = round.counts.map((c) => `${c.target}: ${c.count}`).join(", ");
+    row.textContent = `🗳️ Día ${round.day} ronda ${round.round}${round.annulled ? " (anulada por el Juez)" : ""}: ${detail || "sin votos"}${counts ? " · Recuento: " + counts : ""}`;
+    box.appendChild(row);
+  });
+  if (history.roles && history.roles.length) {
+    const row = document.createElement("div");
+    row.className = "history-item";
+    row.textContent = "🃏 Roles: " + history.roles.map((r) =>
+      `${r.name}: ${ROLE_NAME_ES[r.roleId] || r.role}${r.isLover ? " 💕" : ""}`).join(" · ");
+    box.appendChild(row);
+  }
+}
+function openLastHistory() {
+  renderHistoryInto(document.getElementById("history-content"), loadLastHistory());
+  document.getElementById("history-drawer").classList.remove("hidden");
+}
+
 function loadProfile() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -340,6 +478,15 @@ function resizeImage(dataUrl, maxSize, callback) {
 }
 
 loadProfile();
+renderProfileStats(loadProfileStats());
+refreshLastHistoryButtons();
+try {
+  const kickedMessage = sessionStorage.getItem("hombreLoboKicked");
+  if (kickedMessage) {
+    sessionStorage.removeItem("hombreLoboKicked");
+    showLobbyError(kickedMessage);
+  }
+} catch (e) {}
 
 // Enlace compartido: ?sala=XXXXX precarga el codigo.
 (function prefillRoomCode() {
@@ -361,6 +508,49 @@ function roomLink() {
   return `${window.location.origin}${window.location.pathname}?sala=${state.code}`;
 }
 
+// --- Paquete 6: salas publicas ---
+function requestPublicRooms() {
+  socket.emit("list_public_rooms", {}, (res) => {
+    if (res && res.ok) renderPublicRooms(res.rooms || []);
+  });
+}
+function renderPublicRooms(list) {
+  const box = document.getElementById("public-rooms-list");
+  if (!box) return;
+  box.textContent = "";
+  if (!list.length) {
+    const p = document.createElement("p");
+    p.className = "hint";
+    p.textContent = "No hay salas públicas esperando. Crea una y marca «Sala pública».";
+    box.appendChild(p);
+    return;
+  }
+  list.forEach((room) => {
+    const row = document.createElement("div");
+    row.className = "public-room-row";
+    const info = document.createElement("span");
+    info.textContent = `${room.code} · ${room.players}/${room.maxPlayers} jugadores · ` +
+      `${MODE_LABELS[room.mode] || room.mode} · ritmo ${{ rapida: "rápida", normal: "normal", lenta: "lenta" }[room.timerPreset] || room.timerPreset}` +
+      (room.hasPassword ? " · 🔑 con contraseña" : "");
+    const btn = document.createElement("button");
+    btn.className = "secondary small-btn";
+    btn.textContent = "Entrar";
+    btn.addEventListener("click", () => {
+      document.getElementById("input-code").value = room.code;
+      if (room.hasPassword && !document.getElementById("input-room-password").value) {
+        showLobbyError("Esa sala pide contraseña: escríbela y toca Entrar otra vez.");
+        document.getElementById("input-room-password").focus();
+        return;
+      }
+      document.getElementById("btn-join").click();
+    });
+    row.appendChild(info);
+    row.appendChild(btn);
+    box.appendChild(row);
+  });
+}
+socket.on("public_rooms", ({ rooms }) => renderPublicRooms(rooms || []));
+
 let reconnecting = false;
 function tryReconnect() {
   const session = loadSession();
@@ -381,7 +571,7 @@ function tryReconnect() {
     applySnapshot(res);
   });
 }
-socket.on("connect", tryReconnect);
+socket.on("connect", () => { tryReconnect(); requestPublicRooms(); });
 
 socket.on("session_issued", (session) => {
   saveSession(session);
@@ -397,11 +587,13 @@ socket.on("room_closed", () => {
   showLobbyError("La sala se cerro porque ya no quedaba nadie conectado.");
 });
 
-socket.on("room_settings", ({ timerPreset, hostId, gameMode, effectiveMode, customRoles }) => {
+socket.on("room_settings", ({ timerPreset, hostId, gameMode, effectiveMode, customRoles, isPublic, hasPassword }) => {
   state.timerPreset = timerPreset;
   state.gameMode = gameMode || null;
   state.effectiveMode = effectiveMode || null;
   state.customRoles = customRoles || null;
+  state.isPublic = !!isPublic;
+  state.hasPassword = !!hasPassword;
   state.isHost = !!state.myId && hostId === state.myId;
   refreshRoomControls();
   refreshModeControls();
@@ -417,6 +609,16 @@ function refreshRoomControls() {
   const select = document.getElementById("select-timer-preset");
   if (select.value !== state.timerPreset) select.value = state.timerPreset;
   document.getElementById("btn-rematch").classList.toggle("hidden", !state.isHost);
+  const accessControls = document.getElementById("room-access-controls");
+  if (accessControls) accessControls.classList.toggle("hidden", !state.isHost);
+  const publicCheck = document.getElementById("input-room-public");
+  if (publicCheck) publicCheck.checked = !!state.isPublic;
+  const accessLabel = document.getElementById("room-access-label");
+  if (accessLabel) {
+    accessLabel.textContent = `${state.isPublic ? "Pública" : "Privada"} · ${state.hasPassword ? "con contraseña 🔑" : "sin contraseña"}`;
+  }
+  const moderationItem = document.getElementById("menu-item-moderation");
+  if (moderationItem) moderationItem.classList.toggle("hidden", !state.isHost);
   refreshModeControls();
 }
 
@@ -452,6 +654,9 @@ function applySnapshot(snap) {
   state.gameMode = snap.gameMode || null;
   state.effectiveMode = snap.effectiveMode || null;
   state.customRoles = snap.customRoles || null;
+  state.isPublic = !!snap.isPublic;
+  state.hasPassword = !!snap.hasPassword;
+  state.muted = !!snap.muted;
   state.isHost = !!snap.isHost;
   state.currentPlayers = snap.players || [];
   renderPlayerList(document.getElementById("player-list"), state.currentPlayers, true);
@@ -487,9 +692,10 @@ function applySnapshot(snap) {
 function updateSpectatorUi() {
   const input = document.getElementById("chat-input");
   const btn = document.getElementById("btn-send-chat");
-  input.disabled = state.isSpectator;
-  btn.disabled = state.isSpectator;
-  input.placeholder = state.isSpectator ? "Espectador: solo puedes mirar" : "Escribe un mensaje...";
+  input.disabled = state.isSpectator || state.muted;
+  btn.disabled = state.isSpectator || state.muted;
+  input.placeholder = state.isSpectator ? "Espectador: solo puedes mirar"
+    : state.muted ? "Estás silenciado por el anfitrión" : "Escribe un mensaje...";
 }
 
 document.getElementById("btn-create").addEventListener("click", () => {
@@ -498,13 +704,19 @@ document.getElementById("btn-create").addEventListener("click", () => {
   state.playerName = name;
   saveProfile(name, state.avatar);
 
-  socket.emit("create_room", { playerName: name, avatar: state.avatar }, (res) => {
+  socket.emit("create_room", {
+    playerName: name, avatar: state.avatar,
+    isPublic: document.getElementById("input-create-public").checked,
+    password: document.getElementById("input-room-password").value || null,
+  }, (res) => {
     if (!res.ok) return showLobbyError(res.error || "Error al crear la sala.");
     state.code = res.code;
     state.myId = res.playerId;
     state.isHost = true;
     state.isSpectator = false;
     state.timerPreset = res.timerPreset || "normal";
+    state.isPublic = !!res.isPublic;
+    state.hasPassword = !!res.hasPassword;
     saveSession({ code: res.code, playerId: res.playerId, token: res.token });
     renderComposition(res.composition || null);
     enterRoomScreen();
@@ -519,8 +731,15 @@ document.getElementById("btn-join").addEventListener("click", () => {
   state.playerName = name;
   saveProfile(name, state.avatar);
 
-  socket.emit("join_room", { code, playerName: name, avatar: state.avatar }, (res) => {
-    if (!res.ok) return showLobbyError(res.error || "Error al unirse.");
+  socket.emit("join_room", {
+    code, playerName: name, avatar: state.avatar,
+    password: document.getElementById("input-room-password").value || null,
+  }, (res) => {
+    if (!res.ok) {
+      showLobbyError(res.error || "Error al unirse.");
+      if (res.needsPassword) document.getElementById("input-room-password").focus();
+      return;
+    }
     state.code = res.code;
     state.isHost = false;
     if (res.spectator) {
@@ -533,6 +752,8 @@ document.getElementById("btn-join").addEventListener("click", () => {
     state.isSpectator = false;
     state.myId = res.playerId;
     state.timerPreset = res.timerPreset || "normal";
+    state.isPublic = !!res.isPublic;
+    state.hasPassword = !!res.hasPassword;
     saveSession({ code: res.code, playerId: res.playerId, token: res.token });
     renderComposition(res.composition || null);
     enterRoomScreen();
@@ -556,6 +777,41 @@ document.getElementById("select-timer-preset").addEventListener("change", (e) =>
 });
 document.getElementById("select-game-mode").addEventListener("change", (e) => {
   socket.emit("set_game_mode", { code: state.code, mode: e.target.value || null });
+});
+document.getElementById("btn-refresh-public").addEventListener("click", requestPublicRooms);
+document.getElementById("input-room-public").addEventListener("change", (e) => {
+  socket.emit("set_room_visibility", { code: state.code, isPublic: e.target.checked });
+});
+document.getElementById("btn-set-password").addEventListener("click", () => {
+  const input = document.getElementById("input-set-password");
+  socket.emit("set_room_password", { code: state.code, password: input.value }, (res) => {
+    if (res && !res.ok) document.getElementById("room-hint").textContent = "⚠️ " + res.error;
+    else input.value = "";
+  });
+});
+document.getElementById("btn-remove-password").addEventListener("click", () => {
+  socket.emit("set_room_password", { code: state.code, password: null });
+});
+["btn-last-history-lobby", "btn-last-history-room"].forEach((id) => {
+  document.getElementById(id).addEventListener("click", openLastHistory);
+});
+document.getElementById("btn-close-history").addEventListener("click", () => {
+  document.getElementById("history-drawer").classList.add("hidden");
+});
+socket.on("kicked", ({ message }) => {
+  clearSession();
+  try { sessionStorage.setItem("hombreLoboKicked", message || "Te han expulsado de la sala."); } catch (e) {}
+  window.location.reload();
+});
+socket.on("muted", () => {
+  state.muted = true;
+  updateSpectatorUi();
+  pushAnnouncement("🔇 El anfitrión te ha silenciado.", "🔇");
+});
+socket.on("chat_rejected", ({ message }) => {
+  state.muted = true;
+  updateSpectatorUi();
+  pushAnnouncement(message, "🔇");
 });
 socket.on("start_rejected", ({ message }) => {
   document.getElementById("room-hint").textContent = "⚠️ " + message;
@@ -614,8 +870,16 @@ function leaveRoom() {
 
 document.getElementById("btn-leave-room").addEventListener("click", leaveRoom);
 
+function renderModerationList(players) {
+  const ul = document.getElementById("moderation-list");
+  if (!ul) return;
+  renderPlayerList(ul, players, false);
+}
 socket.on("player_list", (players) => {
   renderPlayerList(document.getElementById("player-list"), players, true);
+  renderModerationList(players);
+  const me = players.find((p) => p.id === state.myId);
+  if (me) { state.muted = !!me.muted; updateSpectatorUi(); }
   renderPlayersRing(players);
   state.currentPlayers = players;
 
@@ -648,7 +912,7 @@ function renderPlayerList(ul, players, showRemoveBot) {
       left.appendChild(ph);
     }
     const nameSpan = document.createElement("span");
-    nameSpan.textContent = p.name + (p.id === state.myId ? " (tu)" : "") + (p.isBot ? " (bot)" : "") + (p.isHost ? " 👑" : "") + (p.connected === false ? " (desconectado)" : "");
+    nameSpan.textContent = p.name + (p.id === state.myId ? " (tu)" : "") + (p.isBot ? " (bot)" : "") + (p.isHost ? " 👑" : "") + (p.muted ? " 🔇" : "") + (p.connected === false ? " (desconectado)" : "");
     left.appendChild(nameSpan);
 
     const right = document.createElement("span");
@@ -656,6 +920,8 @@ function renderPlayerList(ul, players, showRemoveBot) {
 
     li.appendChild(left);
 
+    const actions = document.createElement("span");
+    actions.className = "player-actions";
     if (showRemoveBot && p.isBot && state.isHost) {
       const removeBtn = document.createElement("button");
       removeBtn.textContent = "Quitar";
@@ -663,10 +929,32 @@ function renderPlayerList(ul, players, showRemoveBot) {
       removeBtn.addEventListener("click", () => {
         socket.emit("remove_bot", { code: state.code, botId: p.id });
       });
-      li.appendChild(removeBtn);
-    } else {
-      li.appendChild(right);
+      actions.appendChild(removeBtn);
     }
+    if (state.isHost && p.id !== state.myId) {
+      if (!p.isBot) {
+        const muteBtn = document.createElement("button");
+        muteBtn.textContent = p.muted ? "🔊" : "🔇";
+        muteBtn.className = "remove-bot-btn";
+        muteBtn.title = p.muted ? "Quitar silencio" : "Silenciar 5 minutos";
+        muteBtn.addEventListener("click", () => {
+          socket.emit("set_mute", { code: state.code, targetId: p.id, muted: !p.muted, durationMinutes: 5 });
+        });
+        actions.appendChild(muteBtn);
+      }
+      if (!p.isBot || !showRemoveBot) {
+        const kickBtn = document.createElement("button");
+        kickBtn.textContent = "Expulsar";
+        kickBtn.className = "remove-bot-btn kick-btn";
+        kickBtn.addEventListener("click", () => {
+          if (window.confirm(`¿Expulsar a ${p.name} de la sala?`)) {
+            socket.emit("kick_player", { code: state.code, targetId: p.id });
+          }
+        });
+        actions.appendChild(kickBtn);
+      }
+    }
+    li.appendChild(actions.childElementCount ? actions : right);
 
     ul.appendChild(li);
   });
@@ -921,6 +1209,14 @@ document.addEventListener("click", (e) => {
 document.getElementById("menu-item-rules").addEventListener("click", () => {
   document.getElementById("menu-dropdown").classList.add("hidden");
   openRules();
+});
+document.getElementById("menu-item-moderation").addEventListener("click", () => {
+  document.getElementById("menu-dropdown").classList.add("hidden");
+  renderModerationList(state.currentPlayers || []);
+  document.getElementById("moderation-drawer").classList.remove("hidden");
+});
+document.getElementById("btn-close-moderation").addEventListener("click", () => {
+  document.getElementById("moderation-drawer").classList.add("hidden");
 });
 document.getElementById("btn-rules-lobby").addEventListener("click", openRules);
 document.getElementById("btn-rules-room").addEventListener("click", openRules);
@@ -1248,13 +1544,22 @@ function addChatLine(author, text, kind) {
 }
 
 socket.on("game_over", handleGameOver);
-function handleGameOver({ winner, roles, gameId, mvp }) {
+function handleGameOver({ winner, roles, gameId, mvp, history }) {
   clearInterval(phaseInterval);
   document.body.dataset.phase = "ended";
   renderVotePending(null);
   playSound("win");
   const stats = recordGameStats(winner, gameId, mvp);
   renderStats(stats);
+  const profile = recordProfileStats(winner, gameId, mvp, roles);
+  renderProfileStats(profile.stats);
+  document.getElementById("end-achievements").textContent = profile.newAchievements.length
+    ? "🎉 Logro nuevo: " + profile.newAchievements.map((id) => ACHIEVEMENTS[id] || id).join(" · ")
+    : "";
+  if (history) {
+    saveLastHistory(history);
+    renderHistoryInto(document.getElementById("end-history"), history);
+  }
   document.getElementById("end-mvp").textContent = mvp
     ? `⭐ MVP de la partida: ${mvp.name} (${mvp.score} puntos)`
     : "";
@@ -1330,6 +1635,7 @@ socket.on("rematch_reset", () => {
   state.announcementHistory = [];
   document.getElementById("chat-log").textContent = "";
   document.getElementById("announcement-history").textContent = "";
+  refreshLastHistoryButtons();
   enterRoomScreen();
 });
 

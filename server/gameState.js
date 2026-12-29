@@ -154,10 +154,39 @@ function validateCustomSelection(nPlayers, enabledRoles) {
   return null;
 }
 
-const BOT_NAMES = [
-  "Bot Ana", "Bot Luis", "Bot Marta", "Bot Diego", "Bot Sara",
-  "Bot Pablo", "Bot Elena", "Bot Hugo", "Bot Nora", "Bot Iker",
+// Paquete 6: vecinos del pueblo con nombre, oficio y avatar generado en el
+// servidor (SVG local en data URL, sin servicios externos ni imagenes).
+const BOT_PROFILES = [
+  ["Carmen la panadera", "🥖", "#7c2d12", "#fed7aa"], ["Tomás el herrero", "🔨", "#334155", "#e2e8f0"],
+  ["Lucía la maestra", "📚", "#581c87", "#e9d5ff"], ["Bruno el leñador", "🪓", "#14532d", "#bbf7d0"],
+  ["Alba la pescadera", "🐟", "#164e63", "#a5f3fc"], ["Mateo el cartero", "✉️", "#713f12", "#fde68a"],
+  ["Nora la herbolaria", "🌿", "#365314", "#d9f99d"], ["Iker el farero", "🗼", "#1e3a8a", "#bfdbfe"],
+  ["Sara la relojera", "⏰", "#701a3a", "#fbcfe8"], ["Hugo el pastor", "🐑", "#3f3f46", "#f4f4f5"],
+  ["Elena la costurera", "🧵", "#831843", "#f9a8d4"], ["Pablo el tabernero", "🍺", "#78350f", "#fcd34d"],
+  ["Marta la bibliotecaria", "🦉", "#312e81", "#c7d2fe"], ["Diego el molinero", "🌾", "#854d0e", "#fef08a"],
+  ["Irene la apicultora", "🐝", "#713f12", "#fde047"], ["Raúl el carpintero", "🪵", "#451a03", "#fdba74"],
+  ["Clara la florista", "🌻", "#713f12", "#fef9c3"], ["Óscar el músico", "🎻", "#4a044e", "#f0abfc"],
+  ["Lidia la alfarera", "🏺", "#7c2d12", "#ffedd5"], ["Simón el guardabosques", "🦌", "#052e16", "#86efac"],
+  ["Vera la astrónoma", "🔭", "#111827", "#fde68a"], ["Andrés el quesero", "🧀", "#713f12", "#fef3c7"],
+  ["Julia la cartógrafa", "🗺️", "#134e4a", "#99f6e4"], ["Marcos el zapatero", "👞", "#292524", "#d6d3d1"],
+  ["Rosa la jardinera", "🌹", "#881337", "#fecdd3"], ["Félix el relojero mayor", "🕰️", "#27272a", "#e4e4e7"],
+  ["Nadia la tejedora", "🧶", "#500724", "#fbcfe8"], ["Gonzalo el herrador", "🐴", "#44403c", "#e7e5e4"],
+  ["Pilar la confitera", "🍬", "#831843", "#fbcfe8"], ["Emilio el vinatero", "🍇", "#3b0764", "#d8b4fe"],
+  ["Aitana la ceramista", "🎨", "#7f1d1d", "#fecaca"], ["León el cazador retirado", "🦊", "#431407", "#fed7aa"],
+  ["Mina la minera", "⛏️", "#1c1917", "#fde68a"], ["Tobías el campanero", "🔔", "#713f12", "#fef08a"],
+  ["Olga la curandera", "🕯️", "#292524", "#fde68a"], ["César el escribano", "🖋️", "#172554", "#bfdbfe"],
+  ["Luna la noctámbula", "🌙", "#020617", "#fef3c7"], ["Brais el marinero", "⚓", "#082f49", "#bae6fd"],
+  ["Ane la txistulari", "🎶", "#14532d", "#bbf7d0"], ["Roque el cantero", "🪨", "#3f3f46", "#e4e4e7"],
 ];
+function botAvatarSvg(name, emoji, bg, fg) {
+  const initials = name.split(" ").filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">` +
+    `<rect width="128" height="128" rx="28" fill="${bg}"/>` +
+    `<circle cx="96" cy="28" r="16" fill="${fg}" opacity=".9"/><circle cx="104" cy="24" r="14" fill="${bg}"/>` +
+    `<text x="64" y="68" text-anchor="middle" font-size="42" font-family="Georgia,serif" font-weight="bold" fill="${fg}">${initials}</text>` +
+    `<text x="64" y="108" text-anchor="middle" font-size="30">${emoji}</text></svg>`;
+  return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+}
 
 class Room {
   constructor(code, hostId) {
@@ -170,6 +199,16 @@ class Room {
     // activados en la Personalizada (null = todos).
     this.gameMode = null;
     this.customRoles = null;
+    // Paquete 6: sala publica/privada, contrasena (solo hash), moderacion,
+    // historial de la partida y marcas para persistencia.
+    this.isPublic = false;
+    this.passwordHash = null;
+    this.mutedPlayers = {}; // playerId -> { until: timestamp|null }
+    this.history = [];
+    this.winner = null;
+    this.pendingTransition = null;
+    this.createdAt = Date.now();
+    this.updatedAt = Date.now();
     this.nightCount = 0;
     this.enchantedIds = new Set();
     this.ravenMarkId = null;
@@ -229,11 +268,20 @@ class Room {
   addBot() {
     this.botCounter += 1;
     const botId = `bot_${this.code}_${this.botCounter}_${Date.now()}`;
-    const name = BOT_NAMES[(this.botCounter - 1) % BOT_NAMES.length] + (this.botCounter > BOT_NAMES.length ? ` ${this.botCounter}` : "");
+    const usedNames = new Set(this.playerList().map((p) => p.name));
+    const available = BOT_PROFILES.filter(([name]) => !usedNames.has(name));
+    const profile = available.length
+      ? available[Math.floor(Math.random() * available.length)]
+      : BOT_PROFILES[(this.botCounter - 1) % BOT_PROFILES.length];
+    const [baseName, emoji, bg, fg] = profile;
+    let name = baseName;
+    let suffix = 2;
+    while (usedNames.has(name)) name = `${baseName} ${suffix++}`;
     this.players[botId] = {
       id: botId,
       name,
-      avatar: null,
+      avatar: botAvatarSvg(name, emoji, bg, fg),
+      botEmoji: emoji,
       role: null,
       alive: true,
       socketId: null,
@@ -285,6 +333,9 @@ class Room {
     this.botDayAttemptDay = {};
     this.scoreboard = {};
     this.mvp = null;
+    this.history = [];
+    this.pendingTransition = null;
+    this.winner = null;
     this.phase = "lobby";
     this.dayNumber = 0;
     this.nightCount = 0;
@@ -403,6 +454,10 @@ class Room {
       const pairB = shuffledIds[1];
       this.lovePairs.push([pairA, pairB]);
     }
+    this.history = [{
+      ts: Date.now(), type: "game_started", day: 1, night: 0,
+      text: `Comienza la partida con ${ids.length} jugadores (${GAME_MODES[this.effectiveMode()].label}).`,
+    }];
   }
 
   resetNightState() {
@@ -516,4 +571,4 @@ class Room {
   }
 }
 
-module.exports = { Room, buildRolePool, GAME_MODES, ROLE_POWER, ROLE_MIN_PLAYERS, recommendedMode, validateCustomSelection, evilShare };
+module.exports = { Room, buildRolePool, GAME_MODES, ROLE_POWER, ROLE_MIN_PLAYERS, recommendedMode, validateCustomSelection, evilShare, BOT_PROFILES, botAvatarSvg };

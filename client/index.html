@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <title>Hombre Lobo Online</title>
-<meta name="description" content="Juego de Hombre Lobo online estilo Mafia: salas privadas, chat en vivo y 33 roles." />
+<meta name="description" content="Juego de Hombre Lobo online estilo Mafia: salas públicas o privadas, chat en vivo y 33 roles." />
 <meta name="theme-color" content="#000000" />
 <link rel="manifest" href="/manifest.webmanifest" />
 <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
@@ -33,11 +33,22 @@
 
     <div class="lobby-actions">
       <button id="btn-create">Crear sala</button>
+      <label class="check-row"><input id="input-create-public" type="checkbox" /> Sala pública (aparece en la lista)</label>
+      <input id="input-room-password" type="password" placeholder="Contraseña de la sala (opcional)" maxlength="64" autocomplete="off" />
       <div class="join-row">
         <input id="input-code" type="text" placeholder="Codigo de sala" maxlength="5" />
         <button id="btn-join">Unirse</button>
       </div>
     </div>
+    <div class="public-rooms-box">
+      <div class="public-rooms-head">
+        <h3>Salas públicas en espera</h3>
+        <button id="btn-refresh-public" class="secondary small-btn">Actualizar</button>
+      </div>
+      <div id="public-rooms-list" class="public-rooms-list"><p class="hint">Buscando salas…</p></div>
+    </div>
+    <div id="profile-stats" class="profile-stats"></div>
+    <button id="btn-last-history-lobby" class="secondary hidden">🕰️ Última partida</button>
     <button id="btn-rules-lobby" class="secondary">📖 Reglas y roles</button>
     <button id="btn-install-app" class="secondary hidden">📲 Instalar app</button>
     <div id="ios-install-guide" class="install-guide hidden">
@@ -62,6 +73,18 @@
       </div>
       <canvas id="share-qr" class="share-qr" width="180" height="180"></canvas>
       <p id="share-feedback" class="hint"></p>
+    </div>
+
+    <div id="room-access-box" class="room-access-box">
+      <p class="hint">Acceso: <span id="room-access-label">Privada · sin contraseña</span></p>
+      <div id="room-access-controls" class="hidden">
+        <label class="check-row"><input id="input-room-public" type="checkbox" /> Sala pública</label>
+        <div class="join-row">
+          <input id="input-set-password" type="password" placeholder="Nueva contraseña (4+)" maxlength="64" autocomplete="off" />
+          <button id="btn-set-password" class="secondary">Poner</button>
+          <button id="btn-remove-password" class="secondary">Quitar</button>
+        </div>
+      </div>
     </div>
 
     <div id="timer-preset-row" class="hidden">
@@ -104,6 +127,7 @@
     </div>
 
     <button id="btn-start" class="hidden">Iniciar partida (min. 4 jugadores)</button>
+    <button id="btn-last-history-room" class="secondary hidden">🕰️ Última partida</button>
     <button id="btn-rules-room" class="secondary">📖 Reglas y roles</button>
     <button id="btn-leave-room" class="secondary">Salir de la sala</button>
     <p id="room-hint" class="hint">Comparte el codigo de sala con tus amigos. Tras iniciar, hay 20s antes de la primera votacion.</p>
@@ -165,6 +189,7 @@
         <div class="menu-wrapper">
           <button id="btn-menu-toggle" class="menu-toggle-btn" aria-label="Abrir menú" aria-haspopup="true">⋮</button>
           <div id="menu-dropdown" class="menu-dropdown hidden">
+            <button id="menu-item-moderation" class="menu-item hidden">🛡️ Moderación</button>
             <button id="menu-item-rules" class="menu-item">📖 Reglas y roles</button>
             <button id="menu-item-sound" class="menu-item">🔊 Sonido: activado</button>
             <button id="menu-item-leave" class="menu-item menu-item-danger">🚪 Salir de la sala</button>
@@ -246,6 +271,7 @@
     <p><strong>Fases:</strong> preparación para ver tu rol → primera votación → noche (habilidades en privado) → amanecer con resumen y rol del muerto anunciado → debate → votación. Si hay empate, segunda ronda corta solo entre los empatados; si vuelve a empatar, nadie muere.</p>
     <p><strong>Modos:</strong> Clásica (4-7, pocos especiales), Pueblo completo (8-12), Caos (13-20, todo entra) y Personalizada (el anfitrión elige los roles). Los equipos se arman parejos en puntos de poder, no solo en número.</p>
     <p><strong>Orden nocturno:</strong> primero bloqueos, luego protecciones y vínculos, después investigaciones y por último muertes y efectos. Da igual quién toque primero: un bloqueo tardío sigue bloqueando.</p>
+    <p><strong>Salas:</strong> privadas por defecto; el anfitrión puede hacerla pública para que aparezca en la lista y ponerle contraseña. El anfitrión puede expulsar y silenciar: a mitad de partida el expulsado muere con su rol anunciado y no puede volver a esa partida.</p>
     <p><strong>Chats:</strong> público para todos; los malos tienen chat de manada y los Amantes el suyo. Los muertos y espectadores miran sin hablar con los vivos.</p>
     <div id="rules-roles"></div>
   </div>
@@ -256,10 +282,33 @@
     <h2 id="end-title"></h2>
     <p id="end-mvp" class="end-mvp"></p>
     <div id="end-stats" class="end-stats"></div>
+    <div id="end-profile" class="profile-stats"></div>
+    <div id="end-achievements" class="achievements"></div>
     <div id="end-roles-cards" class="end-roles-grid"></div>
+    <div class="history-box">
+      <h3>Historial de la partida</h3>
+      <div id="end-history" class="history-list"></div>
+    </div>
     <button id="btn-rematch" class="hidden">Revancha en esta sala</button>
     <button id="btn-back-lobby">Volver al lobby</button>
   </div>
+</div>
+
+<div id="history-drawer" class="chat-drawer hidden">
+  <div class="chat-drawer-header">
+    <h3>Última partida</h3>
+    <button id="btn-close-history" class="chat-drawer-close">✕</button>
+  </div>
+  <div id="history-content" class="history-list drawer-history"></div>
+</div>
+
+<div id="moderation-drawer" class="chat-drawer hidden">
+  <div class="chat-drawer-header">
+    <h3>Moderación</h3>
+    <button id="btn-close-moderation" class="chat-drawer-close">✕</button>
+  </div>
+  <p class="hint">Expulsar a mitad de partida mata al jugador (rol anunciado) y le corta la sesión. Silenciar dura 5 minutos.</p>
+  <ul id="moderation-list" class="player-list"></ul>
 </div>
 
 <script src="/socket.io/socket.io.js"></script>

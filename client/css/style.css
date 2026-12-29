@@ -936,3 +936,20 @@ body[data-phase="day"] .table-board, body[data-phase="voting"] .table-board { ba
   font-size: 15px; font-weight: bold; cursor: pointer;
 }
 .judge-annul.hidden { display: none; }
+
+/* Paquete 6: salas publicas, acceso, moderacion, historial y perfil */
+.check-row { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--muted, #cfcfcf); margin: 8px 0; }
+.check-row input { width: 18px; height: 18px; accent-color: var(--gold); flex: none; }
+.public-rooms-box, .room-access-box, .history-box { border: 1px solid var(--line); border-radius: 14px; padding: 12px; margin: 14px 0; text-align: left; }
+.public-rooms-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.public-rooms-head h3, .history-box h3 { margin: 0 0 8px; }
+.public-room-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.small-btn { width: auto; padding: 7px 12px; font-size: 13px; flex: none; }
+.profile-stats { font-size: 13px; color: #cfcfcf; line-height: 1.55; margin: 12px 0; text-align: left; }
+.achievements { font-size: 15px; color: #ffd60a; text-align: center; margin: 8px 0; }
+.player-actions { display: inline-flex; gap: 6px; align-items: center; flex: none; }
+.kick-btn { color: #ff8a8a; }
+.history-list { display: flex; flex-direction: column; gap: 7px; text-align: left; }
+.history-item { font-size: 14px; line-height: 1.45; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255,255,255,.03); }
+.history-votes { font-size: 13px; color: #d8d8d8; }
+.drawer-history { padding: 12px; overflow-y: auto; }

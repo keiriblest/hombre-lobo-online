@@ -7,7 +7,7 @@
    - Estaticos: cache primero con revalidacion en segundo plano.
    - Al activar una version nueva: skipWaiting + clients.claim y borrado de
      caches viejas, para no quedarse en una version antigua. */
-const CACHE = "hombre-lobo-shell-v5";
+const CACHE = "hombre-lobo-shell-v6";
 const SHELL = [
   "/",
   "/index.html",

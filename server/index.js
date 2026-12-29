@@ -5,6 +5,7 @@ const express = require("express");
 const http = require("http");
 const { Server } = require("socket.io");
 const { Room } = require("./gameState");
+const { loadRooms, saveRooms } = require("./persistence");
 
 const app = express();
 const server = http.createServer(app);
@@ -30,7 +31,22 @@ app.use("/icons", express.static(path.join(CLIENT_DIR, "icons"), {
 }));
 app.use(express.static(CLIENT_DIR));
 
-const rooms = {};
+// Paquete 6: salas restauradas del disco (si el proceso se reinicio).
+const rooms = loadRooms();
+let persistTimer = null;
+function persistSoon(room) {
+  if (room) room.updatedAt = Date.now();
+  clearTimeout(persistTimer);
+  persistTimer = setTimeout(() => {
+    try { saveRooms(rooms); } catch (e) { console.warn("No se pudieron guardar las salas:", e.message); }
+  }, 150);
+}
+function persistNow() {
+  clearTimeout(persistTimer);
+  try { saveRooms(rooms); } catch (e) { console.warn("No se pudieron guardar las salas:", e.message); }
+}
+process.on("SIGTERM", () => { persistNow(); process.exit(0); });
+process.on("SIGINT", () => { persistNow(); process.exit(0); });
 
 const MAX_PLAYERS = 20;
 
@@ -71,6 +87,105 @@ function issueSession(room, player) {
   player.tokenHash = hashToken(token);
   return { code: room.code, playerId: player.id, token };
 }
+// --- Paquete 6: contrasena de sala (scrypt con sal, nunca en claro) ---
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const hash = crypto.scryptSync(String(password), salt, 32).toString("hex");
+  return salt + ":" + hash;
+}
+function passwordMatches(room, password) {
+  if (!room.passwordHash) return true;
+  if (typeof password !== "string" || !password) return false;
+  const [salt, expected] = room.passwordHash.split(":");
+  if (!salt || !expected) return false;
+  const actual = crypto.scryptSync(password, salt, 32);
+  const wanted = Buffer.from(expected, "hex");
+  return actual.length === wanted.length && crypto.timingSafeEqual(actual, wanted);
+}
+function validPassword(password) {
+  return typeof password === "string" && password.length >= 4 && password.length <= 64;
+}
+// --- Paquete 6: silencio de moderacion ---
+function mutedInfo(room, playerId) {
+  const entry = room.mutedPlayers && room.mutedPlayers[playerId];
+  if (!entry) return null;
+  if (entry.until && Date.now() >= entry.until) {
+    delete room.mutedPlayers[playerId];
+    return null;
+  }
+  return entry;
+}
+function chatBlockedByMute(socket, room, player) {
+  const mute = mutedInfo(room, player.id);
+  if (!mute) return false;
+  io.to(socket.id).emit("chat_rejected", {
+    message: mute.until
+      ? `Estas silenciado hasta las ${new Date(mute.until).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}.`
+      : "Estas silenciado por el anfitrion.",
+    mutedUntil: mute.until || null,
+  });
+  return true;
+}
+// --- Paquete 6: lista de salas publicas en espera ---
+function publicRoomsList() {
+  return Object.values(rooms)
+    .filter((room) => room.isPublic && room.phase === "lobby")
+    .map((room) => ({
+      code: room.code,
+      players: room.playerList().length,
+      maxPlayers: MAX_PLAYERS,
+      mode: room.effectiveMode(),
+      timerPreset: room.timerPreset,
+      hasPassword: !!room.passwordHash,
+    }))
+    .sort((a, b) => b.players - a.players);
+}
+function broadcastPublicRooms() {
+  io.emit("public_rooms", { rooms: publicRoomsList() });
+}
+// --- Paquete 6: historial de la partida ---
+function recordHistory(room, type, text, extra) {
+  room.history = room.history || [];
+  room.history.push({
+    ts: Date.now(), type, text,
+    day: room.dayNumber || 0, night: room.nightCount || 0,
+    ...(extra || {}),
+  });
+  if (room.history.length > 300) room.history.splice(0, room.history.length - 300);
+}
+function finalRoles(room) {
+  return room.playerList().map((p) => ({
+    playerId: p.id, name: p.name, role: p.role ? p.role.name : "?",
+    roleId: p.role ? p.role.id : null, team: p.role ? p.role.team : "good",
+    isLover: room.isLover(p.id), isBot: !!p.isBot, alive: !!p.alive,
+  }));
+}
+function gameHistoryPayload(room) {
+  const nameOf = (id) => (room.players[id] ? room.players[id].name : "?");
+  return {
+    gameId: room.gameId,
+    winner: room.winner || null,
+    mvp: room.mvp || null,
+    roles: finalRoles(room),
+    lovers: (room.lovePairs || []).map((pair) => pair.map(nameOf)),
+    events: room.history || [],
+    votes: (room.publicVoteHistory || []).map((round) => ({
+      day: round.day, round: round.round, annulled: !!round.annulled,
+      votes: Object.entries(round.votes || {}).map(([voterId, targetId]) => ({
+        voter: nameOf(voterId), target: nameOf(targetId),
+      })),
+      counts: Object.entries(round.counts || {}).map(([targetId, count]) => ({
+        target: nameOf(targetId), count,
+      })),
+    })),
+  };
+}
+function gameOverPayload(room) {
+  return {
+    winner: room.winner, gameId: room.gameId, mvp: room.mvp || null,
+    roles: finalRoles(room), history: gameHistoryPayload(room),
+  };
+}
 function getPlayer(socket, code) {
   const room = rooms[(code || socket.data.code || "").toUpperCase()];
   if (!room || !socket.data.playerId) return { room: null, player: null };
@@ -95,10 +210,14 @@ function broadcastRoomSettings(room) {
     timerPreset: room.timerPreset, hostId: room.hostId,
     gameMode: room.gameMode, effectiveMode: room.effectiveMode(),
     customRoles: room.customRoles,
+    isPublic: !!room.isPublic, hasPassword: !!room.passwordHash,
   });
+  broadcastPublicRooms();
+  persistSoon(room);
 }
 function broadcastComposition(room) {
   io.to(room.code).emit("composition_update", { composition: room.compositionSummary() });
+  persistSoon(room);
 }
 function addScore(room, playerId, points) {
   if (!playerId) return;
@@ -127,6 +246,8 @@ function closeRoom(room) {
   clearTimeout(room.earlyAdvanceTimer);
   io.to(room.code).emit("room_closed", {});
   delete rooms[room.code];
+  broadcastPublicRooms();
+  persistSoon();
 }
 function scheduleCleanup(room) {
   clearTimeout(room.cleanupTimer);
@@ -198,11 +319,15 @@ function publicPlayerList(room) {
     connected: p.isBot ? true : !!p.connected, isHost: room.hostId === p.id,
     // El rol del muerto se anuncia (decision de Keiri): se muestra en su ficha gris.
     deadRoleName: !p.alive && p.role ? p.role.name : null,
+    muted: !!mutedInfo(room, p.id),
+    expelled: !!p.expelled,
   }));
 }
 
 function broadcastPlayerList(room) {
   io.to(room.code).emit("player_list", publicPlayerList(room));
+  broadcastPublicRooms();
+  persistSoon(room);
 }
 
 function sendSystemMessage(room, text) {
@@ -210,6 +335,7 @@ function sendSystemMessage(room, text) {
   room.chatLog.push(msg);
   if (room.chatLog.length > 200) room.chatLog.splice(0, room.chatLog.length - 200);
   io.to(room.code).emit("chat_message", msg);
+  persistSoon(room);
 }
 
 function sendWolfChatMessage(room, author, text, authorId) {
@@ -601,6 +727,7 @@ function registerVote(room, voterId, targetId) {
   }
 
   broadcastVoteTally(room);
+  persistSoon(room);
   checkEarlyAdvanceVoting(room);
   return true;
 }
@@ -745,6 +872,7 @@ function snapshotFor(room, player) {
     code: room.code, phase: room.phase, dayNumber: room.dayNumber,
     durationMs: remaining, timerPreset: room.timerPreset, hostId: room.hostId,
     gameMode: room.gameMode, effectiveMode: room.effectiveMode(), customRoles: room.customRoles,
+    isPublic: !!room.isPublic, hasPassword: !!room.passwordHash,
     ravenMarkId: room.ravenMarkId,
     players: publicPlayerList(room),
     chatLog: chatHistoryFor(room, player),
@@ -760,6 +888,9 @@ function snapshotFor(room, player) {
     if (player.role) snap.role = rolePayload(room, player);
     snap.pendingAction = pendingActionFor(room, player);
     snap.myVote = room.votes[player.id] || null;
+    const mute = mutedInfo(room, player.id);
+    snap.muted = !!mute;
+    snap.mutedUntil = mute ? mute.until : null;
     if (player.role && isWolfRole(player.role)) {
       const tally = {};
       Object.values(room.nightState.wolfVotes || {}).forEach((t) => { tally[t] = (tally[t] || 0) + 1; });
@@ -776,19 +907,18 @@ function snapshotFor(room, player) {
     snap.votePending = room.alivePlayers().filter((p) => !room.votes[p.id]).map((p) => ({ id: p.id, name: p.name }));
   }
   if (room.phase === "ended" && room.winner) {
-    snap.gameOver = {
-      winner: room.winner, gameId: room.gameId, mvp: room.mvp || null,
-      roles: room.playerList().map((p) => ({ name: p.name, role: p.role.name, roleId: p.role.id, team: p.role.team, isLover: room.isLover(p.id) })),
-    };
+    snap.gameOver = gameOverPayload(room);
   }
   return snap;
 }
-function setPhaseTimer(room, ms, fn) {
+function setPhaseTimer(room, ms, fn, action) {
   clearTimeout(room.phaseTimer);
   clearTimeout(room.earlyAdvanceTimer);
   room._resolving = false;
   room.phaseEndsAt = Date.now() + ms;
+  room.pendingTransition = action || null;
   room.phaseTimer = setTimeout(fn, ms);
+  persistSoon(room);
 }
 
 function startInitialCountdown(room) {
@@ -800,7 +930,7 @@ function startInitialCountdown(room) {
   setPhaseTimer(room, d.start, () => {
     room.dayNumber = 1;
     startVotingPhase(room);
-  });
+  }, "starting_done");
 }
 
 function startNightPhase(room) {
@@ -810,6 +940,7 @@ function startNightPhase(room) {
   room.resetNightState();
   room.ravenMarkId = null;
 
+  recordHistory(room, "night", `Cae la noche ${room.nightCount}.`);
   io.to(room.code).emit("phase_change", { phase: "night", dayNumber: room.dayNumber, durationMs: durations(room).night });
   sendSystemMessage(room, `🌙 Cae la noche ${room.nightCount}. Los roles con accion nocturna deben actuar.`);
 
@@ -831,7 +962,7 @@ function startNightPhase(room) {
   room.nightState.kingCurseActive = false;
   room.nightState.elderCurseActive = false;
 
-  setPhaseTimer(room, durations(room).night, () => resolveNight(room));
+  setPhaseTimer(room, durations(room).night, () => resolveNight(room), "resolve_night");
   checkEarlyAdvanceNight(room);
 }
 
@@ -1069,6 +1200,7 @@ function resolveNight(room) {
     if (revived) {
       ns.revivedPlayerId = targetId;
       addScore(room, p.id, 2);
+      recordHistory(room, "revive", `${revived.name} volvio de entre los muertos.`);
       summaryParts.push(`${revived.name} volvió de entre los muertos`);
       sendSystemMessage(room, `✨ Una fuerza misteriosa trae de vuelta a ${revived.name}.`);
     }
@@ -1105,21 +1237,26 @@ function resolveNight(room) {
   broadcastPlayerList(room);
   const winner = room.checkWinCondition();
   room.winner = winner || null;
+  recordHistory(room, "night_summary", `Resumen de la noche ${room.nightCount}: ${deathSummary}.${extraSummary}`);
   setPhaseTimer(room, durations(room).announcement, () => {
     if (winner) return endGame(room, winner);
     startDayPhaseAfterAnnouncement(room);
-  });
+  }, "after_night");
 }
 
-function applyDeath(room, playerId, deathsArray) {
+function applyDeath(room, playerId, deathsArray, cause) {
   const player = room.players[playerId];
   if (!player || !player.alive) return;
   room.killPlayer(playerId);
   deathsArray.push(player);
+  recordHistory(room, "death",
+    `${player.name} murio (${player.role ? player.role.name : "sin rol"})${cause ? " · " + cause : ""}.`,
+    { playerId, roleId: player.role ? player.role.id : null, cause: cause || room.phase });
 }
 
 function startDayPhaseAfterAnnouncement(room) {
   room.phase = "day";
+  recordHistory(room, "day", `Amanece el dia ${room.dayNumber}: debate del pueblo.`);
   io.to(room.code).emit("phase_change", { phase: "day", dayNumber: room.dayNumber, durationMs: durations(room).day });
 
   broadcastPlayerList(room);
@@ -1127,7 +1264,7 @@ function startDayPhaseAfterAnnouncement(room) {
   sendDayActionRequests(room);
   runBotDayActions(room);
 
-  setPhaseTimer(room, durations(room).day, () => startVotingPhase(room));
+  setPhaseTimer(room, durations(room).day, () => startVotingPhase(room), "start_voting");
 }
 
 function startVotingPhase(room) {
@@ -1137,11 +1274,12 @@ function startVotingPhase(room) {
   room.resetVotes();
   room.dayState = room.dayState || {};
 
+  recordHistory(room, "voting", `Votacion del dia ${room.dayNumber}.`);
   io.to(room.code).emit("phase_change", { phase: "voting", dayNumber: room.dayNumber, durationMs: durations(room).voting, round: 1, candidateIds: null });
   sendSystemMessage(room, "🗳️ Comienza la votación. Elige a quien crees que es un lobo.");
   broadcastVoteTally(room);
 
-  setPhaseTimer(room, durations(room).voting, () => resolveVoting(room));
+  setPhaseTimer(room, durations(room).voting, () => resolveVoting(room), "resolve_voting");
   runBotVotes(room);
   notifyJudge(room);
   maybeBotJudge(room);
@@ -1179,6 +1317,7 @@ function annulVoting(room, judge) {
     day: room.dayNumber, round: room.voteRound || 1,
     votes: { ...room.votes }, counts: {}, annulled: true,
   });
+  recordHistory(room, "vote_annulled", "El Juez anulo la votacion: nadie fue linchado.");
   sendSystemMessage(room, "⚖️ El Juez anula la votacion: nadie es linchado hoy.");
   broadcastPlayerList(room);
   const winner = room.checkWinCondition();
@@ -1190,7 +1329,7 @@ function annulVoting(room, judge) {
     room.voteRound = 1;
     room.runoffCandidateIds = null;
     startNightPhase(room);
-  });
+  }, "after_annul");
   return true;
 }
 
@@ -1204,9 +1343,10 @@ function startRunoffPhase(room, candidateIds) {
   io.to(room.code).emit("phase_change", {
     phase: "voting", dayNumber: room.dayNumber, durationMs, round: 2, candidateIds,
   });
+  recordHistory(room, "runoff", `Empate entre ${names}: segunda ronda de desempate.`);
   sendSystemMessage(room, `⚖️ Empate entre ${names}. Segunda ronda corta: solo se puede votar a los empatados. Si vuelve a haber empate, nadie muere.`);
   broadcastVoteTally(room);
-  setPhaseTimer(room, durationMs, () => resolveVoting(room));
+  setPhaseTimer(room, durationMs, () => resolveVoting(room), "resolve_voting");
   runBotVotes(room);
   notifyJudge(room);
   maybeBotJudge(room);
@@ -1289,6 +1429,9 @@ function resolveVoting(room) {
     sendSystemMessage(room, "🤷 El pueblo no logra ponerse de acuerdo. Nadie es linchado.");
   }
 
+  recordHistory(room, "vote_result", lynchedId && room.players[lynchedId]
+    ? `Votacion del dia ${room.dayNumber}: linchado ${room.players[lynchedId].name} (${room.players[lynchedId].role.name}).`
+    : `Votacion del dia ${room.dayNumber}: nadie fue linchado.`);
   broadcastPlayerList(room);
 
   const winner = room.checkWinCondition();
@@ -1301,11 +1444,13 @@ function resolveVoting(room) {
     room.voteRound = 1;
     room.runoffCandidateIds = null;
     startNightPhase(room);
-  });
+  }, "after_voting");
 }
 
 function endGame(room, winner) {
+  if (room.phase === "ended" && room.winner === winner) return;
   room.phase = "ended";
+  room.pendingTransition = null;
   room.winner = winner;
   room.phaseEndsAt = null;
   clearTimeout(room.phaseTimer);
@@ -1326,36 +1471,56 @@ function endGame(room, winner) {
     .sort((a, b) => b.score - a.score);
   room.mvp = ranked.length ? ranked[0] : null;
 
-  io.to(room.code).emit("game_over", {
-    winner, gameId: room.gameId, mvp: room.mvp,
-    roles: room.playerList().map((p) => ({ name: p.name, role: p.role.name, roleId: p.role.id, team: p.role.team, isLover: room.isLover(p.id) })),
-  });
+  recordHistory(room, "game_over", winnerLabels[winner] || "La partida ha terminado.");
+  io.to(room.code).emit("game_over", gameOverPayload(room));
+  broadcastPublicRooms();
+  persistSoon(room);
   sendSystemMessage(room, `🏁 ${winnerLabels[winner] || "La partida ha terminado."}`);
 }
 
 io.on("connection", (socket) => {
   socket.data = {};
 
-  socket.on("create_room", ({ playerName, avatar }, callback) => {
+  socket.on("list_public_rooms", (payload, callback) => {
+    const list = publicRoomsList();
+    if (typeof callback === "function") callback({ ok: true, rooms: list });
+    else socket.emit("public_rooms", { rooms: list });
+  });
+
+  socket.on("create_room", ({ playerName, avatar, isPublic, password }, callback) => {
     if (typeof callback !== "function") return;
+    if (password && !validPassword(password)) {
+      return callback({ ok: false, error: "La contrasena debe tener entre 4 y 64 caracteres." });
+    }
     const code = generateRoomCode();
     const playerId = newPlayerId();
     const room = new Room(code, playerId);
+    room.isPublic = !!isPublic;
+    if (password) room.passwordHash = hashPassword(password);
     const player = room.addPlayer(playerId, sanitizeName(playerName), sanitizeAvatar(avatar), socket.id);
     const session = issueSession(room, player);
     rooms[code] = room;
     socket.data = { code, playerId };
     socket.join(code);
-    callback({ ok: true, ...session, isHost: true, timerPreset: room.timerPreset, phase: room.phase, composition: room.compositionSummary() });
+    callback({ ok: true, ...session, isHost: true, timerPreset: room.timerPreset, phase: room.phase, isPublic: room.isPublic, hasPassword: !!room.passwordHash, composition: room.compositionSummary() });
     broadcastPlayerList(room);
     broadcastRoomSettings(room);
     broadcastComposition(room);
   });
 
-  socket.on("join_room", ({ code, playerName, avatar }, callback) => {
+  socket.on("join_room", ({ code, playerName, avatar, password }, callback) => {
     if (typeof callback !== "function") return;
     const room = rooms[(code || "").toUpperCase()];
     if (!room) return callback({ ok: false, error: "La sala no existe." });
+    if (room.passwordHash && !passwordMatches(room, password)) {
+      const now = Date.now();
+      socket.data.joinAttempts = (socket.data.joinAttempts || []).filter((t) => now - t < 60000);
+      socket.data.joinAttempts.push(now);
+      if (socket.data.joinAttempts.length > 5) {
+        return callback({ ok: false, error: "Demasiados intentos. Espera un minuto.", needsPassword: true });
+      }
+      return callback({ ok: false, error: password ? "Contrasena incorrecta." : "Esta sala pide contrasena.", needsPassword: true });
+    }
     const cleanName = sanitizeName(playerName);
 
     // Partida en curso: entras como espectador (miras, sin hablar ni ver roles).
@@ -1377,7 +1542,7 @@ io.on("connection", (socket) => {
     socket.join(room.code);
     clearTimeout(room.cleanupTimer);
     room.compositionPool = null;
-    callback({ ok: true, ...session, isHost: false, timerPreset: room.timerPreset, phase: room.phase, composition: room.compositionSummary() });
+    callback({ ok: true, ...session, isHost: false, timerPreset: room.timerPreset, phase: room.phase, isPublic: room.isPublic, hasPassword: !!room.passwordHash, composition: room.compositionSummary() });
     broadcastPlayerList(room);
     broadcastRoomSettings(room);
     broadcastComposition(room);
@@ -1445,6 +1610,132 @@ io.on("connection", (socket) => {
     broadcastComposition(room);
   });
 
+  socket.on("set_room_visibility", ({ code, isPublic }, callback) => {
+    const { room, player } = getPlayer(socket, code);
+    if (!room || !isHost(room, player) || room.phase !== "lobby") {
+      if (typeof callback === "function") callback({ ok: false, error: "Solo el anfitrion puede cambiar la visibilidad en el lobby." });
+      return;
+    }
+    room.isPublic = !!isPublic;
+    broadcastRoomSettings(room);
+    sendSystemMessage(room, room.isPublic
+      ? "🌐 La sala ahora es publica: aparece en la lista de salas."
+      : "🔒 La sala ahora es privada: solo se entra con el codigo.");
+    if (typeof callback === "function") callback({ ok: true, isPublic: room.isPublic });
+  });
+
+  socket.on("set_room_password", ({ code, password }, callback) => {
+    const { room, player } = getPlayer(socket, code);
+    if (!room || !isHost(room, player) || room.phase !== "lobby") {
+      if (typeof callback === "function") callback({ ok: false, error: "Solo el anfitrion puede cambiar la contrasena en el lobby." });
+      return;
+    }
+    if (!password) {
+      room.passwordHash = null;
+    } else if (validPassword(password)) {
+      room.passwordHash = hashPassword(password);
+    } else {
+      if (typeof callback === "function") callback({ ok: false, error: "La contrasena debe tener entre 4 y 64 caracteres." });
+      return;
+    }
+    broadcastRoomSettings(room);
+    sendSystemMessage(room, room.passwordHash
+      ? "🔑 La sala ahora pide contrasena para entrar."
+      : "🔓 La sala ya no pide contrasena.");
+    if (typeof callback === "function") callback({ ok: true, hasPassword: !!room.passwordHash });
+  });
+
+  // Moderacion del anfitrion. En lobby/ended expulsa de la sala. A mitad de
+  // partida el expulsado muere (rol anunciado, cadenas incluidas), pierde su
+  // sesion y no puede reconectar; si era el Bufon, no cuenta como su victoria.
+  socket.on("kick_player", ({ code, targetId }, callback) => {
+    const { room, player } = getPlayer(socket, code);
+    const fail = (error) => { if (typeof callback === "function") callback({ ok: false, error }); };
+    if (!room || !isHost(room, player)) return fail("Solo el anfitrion puede expulsar.");
+    const target = room.players[targetId];
+    if (!target) return fail("Ese jugador ya no esta en la sala.");
+    if (target.id === player.id) return fail("No puedes expulsarte a ti mismo.");
+    const targetSocket = target.socketId ? io.sockets.sockets.get(target.socketId) : null;
+    const ejectSocket = () => {
+      if (!targetSocket) return;
+      targetSocket.emit("kicked", { message: "El anfitrion te ha expulsado de la sala." });
+      targetSocket.leave(room.code);
+      targetSocket.data = {};
+    };
+    delete room.mutedPlayers[target.id];
+    if (room.phase === "lobby" || room.phase === "ended") {
+      ejectSocket();
+      room.removePlayer(target.id);
+      room.compositionPool = null;
+      broadcastPlayerList(room);
+      broadcastComposition(room);
+      sendSystemMessage(room, `🚪 ${target.name} fue expulsado de la sala.`);
+      if (room.humanPlayers().length === 0) closeRoom(room);
+      if (typeof callback === "function") callback({ ok: true });
+      return;
+    }
+    // Mitad de partida: muerte segura sin romper victoria ni cadenas.
+    target.expelled = true;
+    target.tokenHash = null;
+    delete room.votes[target.id];
+    if (room.nightState) {
+      if (room.nightState.wolfVotes) delete room.nightState.wolfVotes[target.id];
+      if (room.nightState.intents) delete room.nightState.intents[target.id];
+      if (room.nightState.partialActions) delete room.nightState.partialActions[target.id];
+      if (room.nightState.actedPlayerIds) room.nightState.actedPlayerIds.delete(target.id);
+    }
+    if (room.ravenMarkId === target.id) room.ravenMarkId = null;
+    ejectSocket();
+    if (target.alive) {
+      const deaths = [];
+      const wasJester = target.role && target.role.id === "jester";
+      applyDeath(room, target.id, deaths, "expulsion del anfitrion");
+      if (wasJester) room.jesterEliminated = false;
+      sendSystemMessage(room, `🚪 ${target.name} fue expulsado por el anfitrion y muere. Su rol era: ${target.role.name}.`);
+      processDeathChains(room, deaths, "kick");
+      if (wasJester) room.jesterEliminated = false;
+    } else {
+      sendSystemMessage(room, `🚪 ${target.name} fue expulsado de la sala.`);
+    }
+    broadcastPlayerList(room);
+    if (room.phase === "voting") broadcastVoteTally(room);
+    if (room.phase === "night") broadcastWolfVoteTally(room);
+    const winner = room.checkWinCondition();
+    if (winner) {
+      room.winner = winner;
+      endGame(room, winner);
+    } else {
+      checkEarlyAdvanceNight(room);
+      checkEarlyAdvanceVoting(room);
+      persistSoon(room);
+    }
+    if (typeof callback === "function") callback({ ok: true });
+  });
+
+  socket.on("set_mute", ({ code, targetId, muted, durationMinutes }, callback) => {
+    const { room, player } = getPlayer(socket, code);
+    const fail = (error) => { if (typeof callback === "function") callback({ ok: false, error }); };
+    if (!room || !isHost(room, player)) return fail("Solo el anfitrion puede silenciar.");
+    const target = room.players[targetId];
+    if (!target) return fail("Ese jugador ya no esta en la sala.");
+    if (target.id === player.id) return fail("No puedes silenciarte a ti mismo.");
+    if (target.isBot) return fail("Los bots no escriben en el chat.");
+    if (!muted) {
+      delete room.mutedPlayers[target.id];
+      sendSystemMessage(room, `🔊 ${target.name} ya puede hablar.`);
+    } else {
+      const minutes = [0, 1, 5, 15, 60].includes(durationMinutes) ? durationMinutes : 5;
+      room.mutedPlayers[target.id] = { until: minutes ? Date.now() + minutes * 60000 : null };
+      sendSystemMessage(room, minutes
+        ? `🔇 ${target.name} esta silenciado ${minutes} minuto(s).`
+        : `🔇 ${target.name} esta silenciado hasta que el anfitrion lo quite.`);
+      if (target.socketId) io.to(target.socketId).emit("muted", { mutedUntil: room.mutedPlayers[target.id].until });
+    }
+    broadcastPlayerList(room);
+    persistSoon(room);
+    if (typeof callback === "function") callback({ ok: true, muted: !!mutedInfo(room, target.id) });
+  });
+
   socket.on("judge_annul", ({ code }) => {
     const { room, player } = getPlayer(socket, code);
     if (!room || !player) return;
@@ -1459,7 +1750,7 @@ io.on("connection", (socket) => {
     room.compositionPool = null;
     broadcastPlayerList(room);
     broadcastComposition(room);
-    sendSystemMessage(room, `${bot.name} (bot) se unio a la sala para pruebas.`);
+    sendSystemMessage(room, `${bot.name} se unio a la sala.`);
   });
 
   socket.on("remove_bot", ({ code, botId }) => {
@@ -1496,6 +1787,8 @@ io.on("connection", (socket) => {
     broadcastRoomSettings(room);
     broadcastComposition(room);
     sendSystemMessage(room, "🔁 Revancha: la sala vuelve al lobby con los mismos jugadores.");
+    broadcastPublicRooms();
+    persistSoon(room);
   });
 
   socket.on("start_game", ({ code }, callback) => {
@@ -1519,6 +1812,8 @@ io.on("connection", (socket) => {
       sendSystemMessage(room, "💕 Dos corazones han sido unidos esta noche. Ninguno sabe quien mas lo sabe...");
     }
     sendSystemMessage(room, "🎮 La partida ha comenzado. Revisa tu rol en privado.");
+    broadcastPublicRooms();
+    persistSoon(room);
     startInitialCountdown(room);
   });
 
@@ -1537,6 +1832,7 @@ io.on("connection", (socket) => {
     const { player } = getPlayer(socket, code);
     if (!player) return;
     const wasHost = room.hostId === player.id;
+    delete room.mutedPlayers[player.id];
     room.removePlayer(player.id);
     room.compositionPool = null;
     socket.leave(room.code);
@@ -1562,6 +1858,7 @@ io.on("connection", (socket) => {
       return;
     }
     io.to(socket.id).emit("night_action_result", { type: "action_confirm", roleName: player.role.name });
+    persistSoon(room);
     checkEarlyAdvanceNight(room);
   });
 
@@ -1603,6 +1900,7 @@ io.on("connection", (socket) => {
     const { room, player } = getPlayer(socket, code);
     if (!room || !player) return; // espectadores no hablan con los vivos
     if (!player.alive && room.phase !== "lobby" && room.phase !== "ended") return;
+    if (chatBlockedByMute(socket, room, player)) return;
     const clean = sanitizeChatText(text);
     if (!clean || !chatRateOk(socket)) return;
     recordPublicAccusation(room, player, clean);
@@ -1610,22 +1908,27 @@ io.on("connection", (socket) => {
     room.chatLog.push(msg);
     if (room.chatLog.length > 200) room.chatLog.splice(0, room.chatLog.length - 200);
     io.to(room.code).emit("chat_message", msg);
+    persistSoon(room);
   });
 
   socket.on("wolf_chat_message", ({ code, text }) => {
     const { room, player } = getPlayer(socket, code);
     if (!room || !player || !player.alive || player.role.team !== "evil") return;
+    if (chatBlockedByMute(socket, room, player)) return;
     const clean = sanitizeChatText(text);
     if (!clean || !chatRateOk(socket)) return;
     sendWolfChatMessage(room, player.name, clean, player.id);
+    persistSoon(room);
   });
 
   socket.on("lover_chat_message", ({ code, text }) => {
     const { room, player } = getPlayer(socket, code);
     if (!room || !player || !player.alive || !room.isLover(player.id)) return;
+    if (chatBlockedByMute(socket, room, player)) return;
     const clean = sanitizeChatText(text);
     if (!clean || !chatRateOk(socket)) return;
     sendLoverChatMessage(room, player.id, player.name, clean);
+    persistSoon(room);
   });
 
   socket.on("disconnect", () => {
@@ -1646,8 +1949,56 @@ io.on("connection", (socket) => {
     sendSystemMessage(room, `🔌 ${player.name} se desconecto. Puede reconectarse a la partida.`);
     if (room.hostId === player.id) scheduleHostMigration(room);
     scheduleCleanup(room);
+    persistSoon(room);
   });
 });
+
+// --- Paquete 6: reanudar salas restauradas tras un reinicio del proceso ---
+function resumeRestoredRoom(room) {
+  broadcastPublicRooms();
+  const host = room.players[room.hostId];
+  if (room.phase === "lobby" || room.phase === "ended") {
+    if (host && !host.isBot && !host.connected) scheduleHostMigration(room);
+    scheduleCleanup(room);
+    return;
+  }
+  const remaining = room.phaseEndsAt ? room.phaseEndsAt - Date.now() : 0;
+  // Si el servidor estuvo caido mas que la fase, se dan unos segundos para
+  // reconectar antes de resolver; si no, se respeta el tiempo que quedaba.
+  const ms = Math.max(remaining, 5000);
+  const action = room.pendingTransition;
+  const finish = () => {
+    if (action === "starting_done") { room.dayNumber = 1; startVotingPhase(room); }
+    else if (action === "resolve_night") resolveNight(room);
+    else if (action === "after_night") {
+      if (room.winner) endGame(room, room.winner);
+      else startDayPhaseAfterAnnouncement(room);
+    } else if (action === "start_voting") startVotingPhase(room);
+    else if (action === "resolve_voting") resolveVoting(room);
+    else if (action === "after_voting" || action === "after_annul") {
+      if (room.winner) endGame(room, room.winner);
+      else {
+        room.dayState = {};
+        room.ravenMarkId = null;
+        room.voteRound = 1;
+        room.runoffCandidateIds = null;
+        startNightPhase(room);
+      }
+    } else if (room.phase === "night") resolveNight(room);
+    else if (room.phase === "voting") resolveVoting(room);
+    else if (room.phase === "day") startVotingPhase(room);
+    else if (room.phase === "starting") { room.dayNumber = 1; startVotingPhase(room); }
+  };
+  room.phaseEndsAt = Date.now() + ms;
+  room.phaseTimer = setTimeout(finish, ms);
+  scheduleCleanup(room);
+  checkEarlyAdvanceNight(room);
+  checkEarlyAdvanceVoting(room);
+}
+Object.values(rooms).forEach(resumeRestoredRoom);
+if (Object.keys(rooms).length) {
+  console.log(`Salas restauradas tras reinicio: ${Object.keys(rooms).length}`);
+}
 
 server.listen(PORT, () => {
   console.log(`Servidor de Hombre Lobo escuchando en puerto ${PORT}`);
