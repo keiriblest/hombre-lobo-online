@@ -36,6 +36,27 @@
     <h2>Sala: <span id="room-code-label"></span></h2>
     <ul id="player-list" class="player-list"></ul>
 
+    <div class="share-box">
+      <p class="hint">Invita con este enlace o QR (entra directo, sin teclear el codigo):</p>
+      <input id="share-link" type="text" readonly />
+      <div class="share-buttons">
+        <button id="btn-copy-link" class="secondary">Copiar enlace</button>
+        <button id="btn-share-link" class="secondary">Compartir</button>
+      </div>
+      <canvas id="share-qr" class="share-qr" width="180" height="180"></canvas>
+      <p id="share-feedback" class="hint"></p>
+    </div>
+
+    <div id="timer-preset-row" class="hidden">
+      <label for="select-timer-preset" class="hint">Ritmo de la partida:</label>
+      <select id="select-timer-preset">
+        <option value="rapida">Rapida</option>
+        <option value="normal" selected>Normal</option>
+        <option value="lenta">Lenta</option>
+      </select>
+    </div>
+    <p class="hint">Ritmo: <span id="timer-preset-label">Normal</span></p>
+
     <div id="bot-controls" class="hidden">
       <button id="btn-add-bot" class="secondary">🤖 Añadir bot de pruebas</button>
       <p class="hint">Los bots juegan solos (acciones y votos aleatorios) para ayudarte a probar el juego y detectar errores.</p>
@@ -177,6 +198,7 @@
 </div>
 
 <script src="/socket.io/socket.io.js"></script>
+<script src="js/qrcode.js"></script>
 <script src="js/roleAssets.js"></script>
 <script src="js/main.js"></script>
 </body>

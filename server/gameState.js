@@ -49,10 +49,18 @@ const BOT_NAMES = [
 ];
 
 class Room {
-  constructor(code, hostSocketId) {
+  constructor(code, hostId) {
     this.code = code;
-    this.hostSocketId = hostSocketId;
+    this.hostId = hostId;
     this.players = {};
+    this.spectators = {};
+    this.timerPreset = "normal";
+    this.phaseEndsAt = null;
+    this.cleanupTimer = null;
+    this.hostMigrationTimer = null;
+    this.earlyAdvanceTimer = null;
+    this.wolfChatLog = [];
+    this.loverChatLog = [];
     this.deadPlayers = {};
     this.phase = "lobby";
     this.dayNumber = 0;
@@ -69,16 +77,20 @@ class Room {
     this.botCounter = 0;
   }
 
-  addPlayer(socketId, name, avatar) {
-    this.players[socketId] = {
-      id: socketId,
+  addPlayer(playerId, name, avatar, socketId, tokenHash) {
+    this.players[playerId] = {
+      id: playerId,
       name,
       avatar: avatar || null,
       role: null,
       alive: true,
-      socketId,
+      socketId: socketId || null,
       isBot: false,
+      connected: !!socketId,
+      disconnectedAt: null,
+      tokenHash: tokenHash || null,
     };
+    return this.players[playerId];
   }
 
   addBot() {
@@ -93,12 +105,24 @@ class Room {
       alive: true,
       socketId: null,
       isBot: true,
+      connected: true,
+      disconnectedAt: null,
+      tokenHash: null,
     };
     return this.players[botId];
   }
 
-  removePlayer(socketId) {
-    delete this.players[socketId];
+  removePlayer(playerId) {
+    delete this.players[playerId];
+    delete this.deadPlayers[playerId];
+  }
+
+  humanPlayers() {
+    return this.playerList().filter((p) => !p.isBot);
+  }
+
+  connectedHumans() {
+    return this.humanPlayers().filter((p) => p.connected);
   }
 
   playerList() {
@@ -122,6 +146,9 @@ class Room {
     this.dayState = {};
     this.votes = {};
     this.chatLog = [];
+    this.wolfChatLog = [];
+    this.loverChatLog = [];
+    this.phaseEndsAt = null;
     this.lovePairs = [];
     this.usedOnceAbilities = new Set();
     this.usedShields = new Set();

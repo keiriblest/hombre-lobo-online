@@ -2,9 +2,13 @@
 const socket = io();
 
 const STORAGE_KEY = "hombreLoboProfile";
+const SESSION_KEY = "hombreLoboSession"; // {code, playerId, token} para reconectar
 
 let state = {
   code: null,
+  myId: null,
+  isSpectator: false,
+  timerPreset: "normal",
   playerName: null,
   avatar: null,
   isHost: false,
@@ -88,6 +92,145 @@ function resizeImage(dataUrl, maxSize, callback) {
 
 loadProfile();
 
+// Enlace compartido: ?sala=XXXXX precarga el codigo.
+(function prefillRoomCode() {
+  const params = new URLSearchParams(window.location.search);
+  const sala = (params.get("sala") || "").trim().toUpperCase().slice(0, 5);
+  if (sala) document.getElementById("input-code").value = sala;
+})();
+
+function saveSession(session) {
+  try { localStorage.setItem(SESSION_KEY, JSON.stringify(session)); } catch (e) {}
+}
+function loadSession() {
+  try { return JSON.parse(localStorage.getItem(SESSION_KEY)); } catch (e) { return null; }
+}
+function clearSession() {
+  try { localStorage.removeItem(SESSION_KEY); } catch (e) {}
+}
+function roomLink() {
+  return `${window.location.origin}${window.location.pathname}?sala=${state.code}`;
+}
+
+let reconnecting = false;
+function tryReconnect() {
+  const session = loadSession();
+  if (!session || !session.code || !session.token || reconnecting) return;
+  reconnecting = true;
+  socket.emit("reconnect_room", session, (res) => {
+    reconnecting = false;
+    if (!res || !res.ok) {
+      clearSession();
+      state.code = null; state.myId = null;
+      showScreen("screen-lobby");
+      showLobbyError("Tu partida anterior ya no esta disponible. Crea o unete a una sala.");
+      return;
+    }
+    state.code = res.code;
+    state.myId = res.playerId;
+    state.isSpectator = false;
+    applySnapshot(res);
+  });
+}
+socket.on("connect", tryReconnect);
+
+socket.on("session_issued", (session) => {
+  saveSession(session);
+  state.code = session.code;
+  state.myId = session.playerId;
+  state.isSpectator = false;
+});
+
+socket.on("room_closed", () => {
+  clearSession();
+  state.code = null; state.myId = null;
+  showScreen("screen-lobby");
+  showLobbyError("La sala se cerro porque ya no quedaba nadie conectado.");
+});
+
+socket.on("room_settings", ({ timerPreset, hostId }) => {
+  state.timerPreset = timerPreset;
+  state.isHost = !!state.myId && hostId === state.myId;
+  refreshRoomControls();
+  if (state.code) renderShareBox();
+});
+
+function refreshRoomControls() {
+  document.getElementById("btn-start").classList.toggle("hidden", !state.isHost);
+  document.getElementById("bot-controls").classList.toggle("hidden", !state.isHost);
+  document.getElementById("timer-preset-row").classList.toggle("hidden", !state.isHost);
+  document.getElementById("timer-preset-label").textContent =
+    { rapida: "Rapida", normal: "Normal", lenta: "Lenta" }[state.timerPreset] || state.timerPreset;
+  const select = document.getElementById("select-timer-preset");
+  if (select.value !== state.timerPreset) select.value = state.timerPreset;
+  document.getElementById("btn-rematch").classList.toggle("hidden", !state.isHost);
+}
+
+function renderShareBox() {
+  const link = roomLink();
+  document.getElementById("share-link").value = link;
+  drawQr(link);
+}
+function drawQr(text) {
+  const canvas = document.getElementById("share-qr");
+  if (!canvas || typeof qrcode !== "function") return;
+  try {
+    const qr = qrcode(0, "M");
+    qr.addData(text);
+    qr.make();
+    const count = qr.getModuleCount();
+    const cell = Math.max(2, Math.floor(180 / count));
+    const size = cell * count;
+    canvas.width = size; canvas.height = size;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, size, size);
+    ctx.fillStyle = "#000000";
+    for (let r = 0; r < count; r++) {
+      for (let c = 0; c < count; c++) {
+        if (qr.isDark(r, c)) ctx.fillRect(c * cell, r * cell, cell, cell);
+      }
+    }
+  } catch (e) { /* sin QR, el enlace sigue funcionando */ }
+}
+
+function applySnapshot(snap) {
+  state.timerPreset = snap.timerPreset || "normal";
+  state.isHost = !!snap.isHost;
+  state.currentPlayers = snap.players || [];
+  renderPlayerList(document.getElementById("player-list"), state.currentPlayers, true);
+  renderPlayersRing(state.currentPlayers);
+  const log = document.getElementById("chat-log");
+  log.textContent = "";
+  (snap.chatLog || []).forEach((msg) => {
+    const kind = msg.wolfOnly ? "wolf" : (msg.loverOnly ? "lover" : (msg.author === "Sistema" ? "system" : "public"));
+    addChatLine(msg.author, msg.text, kind);
+  });
+  if (snap.role) {
+    state.myRole = snap.role;
+    state.isLover = !!snap.role.isLover;
+    updateRoleChip(snap.role);
+    updateChatChannelOptions();
+  }
+  updateSpectatorUi();
+  if (snap.phase === "lobby") { enterRoomScreen(); return; }
+  if (snap.phase === "ended" && snap.gameOver) { handleGameOver(snap.gameOver); return; }
+  applyPhaseChange({ phase: snap.phase, dayNumber: snap.dayNumber, durationMs: snap.durationMs });
+  if (snap.voteTally) { state.voteTally = snap.voteTally; updateVoteBadges(); }
+  if (snap.wolfVoteTally) state.wolfVoteTally = snap.wolfVoteTally;
+  if (snap.pendingAction) {
+    if (snap.pendingAction.event === "night_action_request") handleNightActionRequest(snap.pendingAction.data);
+    if (snap.pendingAction.event === "day_action_request") handleDayActionRequest(snap.pendingAction.data);
+  }
+}
+
+function updateSpectatorUi() {
+  const input = document.getElementById("chat-input");
+  const btn = document.getElementById("btn-send-chat");
+  input.disabled = state.isSpectator;
+  btn.disabled = state.isSpectator;
+  input.placeholder = state.isSpectator ? "Espectador: solo puedes mirar" : "Escribe un mensaje...";
+}
+
 document.getElementById("btn-create").addEventListener("click", () => {
   const name = document.getElementById("input-name").value.trim();
   if (!name) return showLobbyError("Escribe tu nombre.");
@@ -97,7 +240,11 @@ document.getElementById("btn-create").addEventListener("click", () => {
   socket.emit("create_room", { playerName: name, avatar: state.avatar }, (res) => {
     if (!res.ok) return showLobbyError(res.error || "Error al crear la sala.");
     state.code = res.code;
+    state.myId = res.playerId;
     state.isHost = true;
+    state.isSpectator = false;
+    state.timerPreset = res.timerPreset || "normal";
+    saveSession({ code: res.code, playerId: res.playerId, token: res.token });
     enterRoomScreen();
   });
 });
@@ -114,6 +261,17 @@ document.getElementById("btn-join").addEventListener("click", () => {
     if (!res.ok) return showLobbyError(res.error || "Error al unirse.");
     state.code = res.code;
     state.isHost = false;
+    if (res.spectator) {
+      state.isSpectator = true;
+      state.myId = null;
+      applySnapshot(res);
+      pushAnnouncement("Entraste como espectador: puedes mirar la partida, sin hablar ni ver roles.", "👀");
+      return;
+    }
+    state.isSpectator = false;
+    state.myId = res.playerId;
+    state.timerPreset = res.timerPreset || "normal";
+    saveSession({ code: res.code, playerId: res.playerId, token: res.token });
     enterRoomScreen();
   });
 });
@@ -124,10 +282,35 @@ function showLobbyError(msg) {
 
 function enterRoomScreen() {
   document.getElementById("room-code-label").textContent = state.code;
-  document.getElementById("btn-start").classList.toggle("hidden", !state.isHost);
-  document.getElementById("bot-controls").classList.toggle("hidden", !state.isHost);
+  refreshRoomControls();
+  renderShareBox();
+  updateSpectatorUi();
   showScreen("screen-room");
 }
+
+document.getElementById("select-timer-preset").addEventListener("change", (e) => {
+  socket.emit("set_timer_preset", { code: state.code, preset: e.target.value });
+});
+document.getElementById("btn-copy-link").addEventListener("click", async () => {
+  const link = roomLink();
+  try {
+    await navigator.clipboard.writeText(link);
+    document.getElementById("share-feedback").textContent = "Enlace copiado.";
+  } catch (e) {
+    const input = document.getElementById("share-link");
+    input.select();
+    document.execCommand("copy");
+    document.getElementById("share-feedback").textContent = "Enlace copiado.";
+  }
+});
+document.getElementById("btn-share-link").addEventListener("click", async () => {
+  const link = roomLink();
+  if (navigator.share) {
+    try { await navigator.share({ title: "Hombre Lobo Online", text: `Unete a mi sala ${state.code}`, url: link }); } catch (e) {}
+  } else {
+    document.getElementById("btn-copy-link").click();
+  }
+});
 
 document.getElementById("btn-start").addEventListener("click", () => {
   socket.emit("start_game", { code: state.code });
@@ -139,6 +322,7 @@ document.getElementById("btn-add-bot").addEventListener("click", () => {
 
 function leaveRoom() {
   socket.emit("leave_room", { code: state.code });
+  clearSession();
   window.location.reload();
 }
 
@@ -178,11 +362,11 @@ function renderPlayerList(ul, players, showRemoveBot) {
       left.appendChild(ph);
     }
     const nameSpan = document.createElement("span");
-    nameSpan.textContent = p.name + (p.id === socket.id ? " (tu)" : "") + (p.isBot ? " (bot)" : "");
+    nameSpan.textContent = p.name + (p.id === state.myId ? " (tu)" : "") + (p.isBot ? " (bot)" : "") + (p.isHost ? " 👑" : "") + (p.connected === false ? " (desconectado)" : "");
     left.appendChild(nameSpan);
 
     const right = document.createElement("span");
-    right.textContent = p.alive ? "🟢" : "💀";
+    right.textContent = !p.alive ? "💀" : (p.connected === false ? "📴" : "🟢");
 
     li.appendChild(left);
 
@@ -209,7 +393,7 @@ function renderPlayersRing(players) {
 
   players.forEach((p) => {
     const token = document.createElement("div");
-    token.className = "player-token" + (!p.alive ? " dead" : "") + (p.id === socket.id ? " me" : "");
+    token.className = "player-token" + (!p.alive ? " dead" : "") + (p.id === state.myId ? " me" : "") + (p.connected === false ? " disconnected" : "");
     token.dataset.playerId = p.id;
 
     const avatarWrapper = document.createElement("div");
@@ -224,7 +408,7 @@ function renderPlayersRing(players) {
 
     const status = document.createElement("span");
     status.className = "player-token-status";
-    status.textContent = p.alive ? "🟢" : "💀";
+    status.textContent = !p.alive ? "💀" : (p.connected === false ? "📴" : "🟢");
     avatarWrapper.appendChild(status);
 
     const voteBadge = document.createElement("span");
@@ -234,7 +418,7 @@ function renderPlayersRing(players) {
 
     const name = document.createElement("div");
     name.className = "player-token-name";
-    name.textContent = p.name + (p.id === socket.id ? " (tu)" : "");
+    name.textContent = p.name + (p.id === state.myId ? " (tu)" : "") + (p.isHost ? " 👑" : "");
 
     token.appendChild(avatarWrapper);
     token.appendChild(name);
@@ -253,7 +437,7 @@ function renderPlayersRing(players) {
 
 function isValidActionTarget(playerId) {
   if (!state.pendingAction) return false;
-  if (playerId === socket.id && state.pendingAction.excludeSelf) return false;
+  if (playerId === state.myId && state.pendingAction.excludeSelf) return false;
   return state.pendingAction.validTargetIds.includes(playerId);
 }
 
@@ -464,7 +648,8 @@ function renderAnnouncementHistory() {
 
 let phaseInterval = null;
 
-socket.on("phase_change", ({ phase, dayNumber, durationMs }) => {
+socket.on("phase_change", applyPhaseChange);
+function applyPhaseChange({ phase, dayNumber, durationMs }) {
   showScreen("screen-game");
   document.getElementById("day-number").textContent = phase === "starting" ? "Preparando..." : `Dia ${dayNumber}`;
 
@@ -473,9 +658,10 @@ socket.on("phase_change", ({ phase, dayNumber, durationMs }) => {
 
   document.getElementById("action-confirm-modal").classList.add("hidden");
 
-  if (phase === "voting") {
+  const me = (state.currentPlayers || []).find((p) => p.id === state.myId);
+  if (phase === "voting" && !state.isSpectator && me && me.alive) {
     const validIds = (state.currentPlayers || [])
-      .filter((p) => p.alive && p.id !== socket.id)
+      .filter((p) => p.alive && p.id !== state.myId)
       .map((p) => p.id);
     setPendingAction({ type: "vote", label: "Votar por", validTargetIds: validIds, excludeSelf: true });
   } else if (phase !== "night" && phase !== "day") {
@@ -487,7 +673,7 @@ socket.on("phase_change", ({ phase, dayNumber, durationMs }) => {
   }
 
   startPhaseTimer(durationMs);
-});
+}
 
 function startPhaseTimer(durationMs) {
   clearInterval(phaseInterval);
@@ -501,7 +687,8 @@ function startPhaseTimer(durationMs) {
   }, 1000);
 }
 
-socket.on("night_action_request", ({ role, roleName, targets, isOnce, isWolfVote }) => {
+socket.on("night_action_request", handleNightActionRequest);
+function handleNightActionRequest({ role, roleName, targets, isOnce, isWolfVote }) {
   if (!targets || targets.length === 0) {
     clearPendingAction();
     pushAnnouncement(
@@ -525,7 +712,7 @@ socket.on("night_action_request", ({ role, roleName, targets, isOnce, isWolfVote
   if (isWolfVote) {
     showWolfVoteView();
   }
-});
+}
 
 function showWolfVoteView() {
   renderWolfVoteTally();
@@ -560,7 +747,8 @@ socket.on("night_action_result", (result) => {
   }
 });
 
-socket.on("day_action_request", ({ role, roleName, targets }) => {
+socket.on("day_action_request", handleDayActionRequest);
+function handleDayActionRequest({ role, roleName, targets }) {
   if (!targets || targets.length === 0) {
     clearPendingAction();
     pushAnnouncement(`${roleName}: no hay objetivos validos para tu habilidad en este momento.`, "☀️");
@@ -574,7 +762,7 @@ socket.on("day_action_request", ({ role, roleName, targets }) => {
     validTargetIds: validIds,
     excludeSelf: false,
   });
-});
+}
 
 socket.on("day_action_rejected", ({ message }) => {
   pushAnnouncement(message, "⚠️");
@@ -677,7 +865,8 @@ function addChatLine(author, text, kind) {
   log.scrollTop = log.scrollHeight;
 }
 
-socket.on("game_over", ({ winner, roles }) => {
+socket.on("game_over", handleGameOver);
+function handleGameOver({ winner, roles }) {
   clearInterval(phaseInterval);
   const titles = {
     good: "🎉 El pueblo ha ganado",
@@ -726,9 +915,11 @@ socket.on("game_over", ({ winner, roles }) => {
 
   document.getElementById("btn-rematch").classList.toggle("hidden", !state.isHost);
   showScreen("screen-end");
-});
+}
 
 document.getElementById("btn-back-lobby").addEventListener("click", () => {
+  socket.emit("leave_room", { code: state.code });
+  clearSession();
   window.location.reload();
 });
 
