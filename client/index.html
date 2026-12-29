@@ -2,15 +2,26 @@
 <html lang="es">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <title>Hombre Lobo Online</title>
+<meta name="description" content="Juego de Hombre Lobo online estilo Mafia: salas privadas, chat en vivo y 26 roles." />
+<meta name="theme-color" content="#000000" />
+<link rel="manifest" href="/manifest.webmanifest" />
+<link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+<link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-title" content="Hombre Lobo" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <link rel="stylesheet" href="css/style.css" />
 </head>
 <body>
 
 <div id="screen-lobby" class="screen active">
   <div class="card">
-    <h1>🐺 Hombre Lobo Online</h1>
+    <div class="moon-hero" aria-hidden="true"><span class="moon-hero-disc"></span></div>
+    <h1>Hombre Lobo</h1>
+    <p class="tagline">El pueblo duerme. Los lobos, no.</p>
 
     <div class="avatar-picker">
       <img id="avatar-preview" class="avatar-preview" src="" alt="Avatar" />
@@ -28,6 +39,11 @@
       </div>
     </div>
     <button id="btn-rules-lobby" class="secondary">📖 Reglas y roles</button>
+    <button id="btn-install-app" class="secondary hidden">📲 Instalar app</button>
+    <div id="ios-install-guide" class="install-guide hidden">
+      <p><strong>Instalar en iPhone:</strong> toca <strong>Compartir</strong> <span aria-hidden="true">⎋</span> en Safari y luego <strong>«Añadir a pantalla de inicio»</strong>. Quedará como app, con su icono y a pantalla completa.</p>
+      <button id="btn-close-ios-guide" class="secondary">Entendido</button>
+    </div>
     <p id="lobby-error" class="error"></p>
   </div>
 </div>
@@ -80,8 +96,12 @@
 <div id="screen-role" class="screen">
   <div class="card card-wide">
     <h2>Tu rol</h2>
+    <p id="role-reveal-hint" class="hint role-reveal-hint">Toca la carta para revelar tu rol. Que nadie mire.</p>
     <div class="role-card-wrapper">
-      <div id="role-card" class="role-card">
+      <div id="role-flip" class="role-flip covered" role="button" tabindex="0" aria-label="Carta de rol tapada. Toca para revelar tu rol.">
+       <div class="role-flip-inner">
+        <div class="role-card-back" aria-hidden="true"><span class="role-card-back-moon"></span><span class="role-card-back-title">Hombre Lobo</span></div>
+        <div id="role-card" class="role-card">
         <img id="role-card-img" class="role-card-img" src="" alt="" />
         <div id="role-card-fallback" class="role-card-fallback hidden">
           <span id="role-card-emoji" class="role-card-emoji"></span>
@@ -90,6 +110,8 @@
           <div id="role-card-name" class="role-card-name"></div>
           <div id="role-card-team" class="role-card-team"></div>
         </div>
+        </div>
+       </div>
       </div>
     </div>
     <p id="role-description"></p>
@@ -104,21 +126,27 @@
     <div class="table-topbar">
       <div class="table-topbar-left">
         <span id="phase-label">Fase</span>
-        <span id="phase-timer"></span>
+        <span class="timer-ring-wrap" role="timer" aria-label="Tiempo restante de la fase">
+          <svg class="timer-ring" viewBox="0 0 36 36" aria-hidden="true">
+            <circle class="timer-ring-bg" cx="18" cy="18" r="15.5"></circle>
+            <circle id="timer-ring-fg" class="timer-ring-fg" cx="18" cy="18" r="15.5"></circle>
+          </svg>
+          <span id="phase-timer"></span>
+        </span>
         <span id="day-number"></span>
       </div>
 
       <div class="table-topbar-right">
-        <div id="my-role-chip" class="my-role-chip">
+        <div id="my-role-chip" class="my-role-chip" role="button" tabindex="0" aria-label="Ver mi rol">
           <img id="my-role-chip-img" class="my-role-chip-img" src="" alt="" />
           <div id="my-role-chip-fallback" class="my-role-chip-fallback hidden">
             <span id="my-role-chip-emoji"></span>
           </div>
         </div>
 
-        <button id="btn-sound-toggle" class="sound-toggle-btn" title="Sonido">🔊</button>
+        <button id="btn-sound-toggle" class="sound-toggle-btn" title="Sonido" aria-label="Activar o silenciar el sonido">🔊</button>
         <div class="menu-wrapper">
-          <button id="btn-menu-toggle" class="menu-toggle-btn">⋮</button>
+          <button id="btn-menu-toggle" class="menu-toggle-btn" aria-label="Abrir menú" aria-haspopup="true">⋮</button>
           <div id="menu-dropdown" class="menu-dropdown hidden">
             <button id="menu-item-rules" class="menu-item">📖 Reglas y roles</button>
             <button id="menu-item-sound" class="menu-item">🔊 Sonido: activado</button>
@@ -160,6 +188,12 @@
         <button id="btn-send-chat">Enviar</button>
       </div>
     </div>
+    <nav class="bottom-nav" aria-label="Navegación de la partida">
+      <button id="nav-sala" class="bottom-nav-btn" aria-label="Ir al tablero de la sala"><span aria-hidden="true">🌕</span>Sala</button>
+      <button id="nav-chat" class="bottom-nav-btn" aria-label="Abrir el chat"><span aria-hidden="true">💬</span>Chat</button>
+      <button id="nav-rol" class="bottom-nav-btn" aria-label="Ver mi rol"><span aria-hidden="true">🃏</span>Mi rol</button>
+      <button id="nav-reglas" class="bottom-nav-btn" aria-label="Abrir reglas y roles"><span aria-hidden="true">📖</span>Reglas</button>
+    </nav>
   </div>
 
   <div id="action-confirm-modal" class="action-modal hidden">

@@ -587,6 +587,10 @@ function renderPlayersRing(players) {
   const ring = document.getElementById("players-ring");
   if (!ring) return;
   ring.innerHTML = "";
+  // Mesa circular hasta 12 jugadores; con mas, rejilla (el circulo se haria ilegible).
+  const circleMode = players.length > 0 && players.length <= 12;
+  ring.classList.toggle("ring-circle", circleMode);
+  ring.classList.toggle("ring-grid", !circleMode);
 
   players.forEach((p) => {
     const token = document.createElement("div");
@@ -619,17 +623,41 @@ function renderPlayersRing(players) {
 
     token.appendChild(avatarWrapper);
     token.appendChild(name);
+    if (!p.alive && p.deadRoleName) {
+      const deadRole = document.createElement("div");
+      deadRole.className = "player-token-dead-role";
+      deadRole.textContent = p.deadRoleName;
+      token.appendChild(deadRole);
+    }
     ring.appendChild(token);
 
     const isValidTarget = state.pendingAction && p.alive && isValidActionTarget(p.id);
     token.classList.toggle("actionable", !!isValidTarget);
 
     if (isValidTarget) {
+      token.setAttribute("role", "button");
+      token.setAttribute("tabindex", "0");
+      token.setAttribute("aria-label", `${state.pendingAction.label} a ${p.name}`);
       token.addEventListener("click", () => openActionModal(p));
+      token.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openActionModal(p); }
+      });
     }
   });
 
+  if (circleMode) positionRingCircle(ring);
   updateVoteBadges();
+}
+
+function positionRingCircle(ring) {
+  const tokens = [...ring.children];
+  const n = tokens.length;
+  tokens.forEach((token, i) => {
+    const angle = (i / n) * Math.PI * 2 - Math.PI / 2;
+    const radius = n <= 6 ? 36 : 40; // % del tablero
+    token.style.left = `${50 + Math.cos(angle) * radius}%`;
+    token.style.top = `${50 + Math.sin(angle) * radius}%`;
+  });
 }
 
 function isValidActionTarget(playerId) {
@@ -719,7 +747,7 @@ socket.on("role_assigned", (role) => {
   updateChatChannelOptions();
 
   document.getElementById("btn-close-role-detail").classList.add("hidden");
-
+  setRoleCardCovered(true);
   showScreen("screen-role");
 });
 
@@ -767,11 +795,16 @@ function fillRoleCard(role) {
   cardEl.classList.toggle("card-good", role.team !== "evil");
 }
 
-document.getElementById("my-role-chip").addEventListener("click", () => {
+function openMyRole() {
   if (!state.myRole) return;
   fillRoleCard(state.myRole);
   document.getElementById("btn-close-role-detail").classList.remove("hidden");
+  setRoleCardCovered(false);
   showScreen("screen-role");
+}
+document.getElementById("my-role-chip").addEventListener("click", openMyRole);
+document.getElementById("my-role-chip").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openMyRole(); }
 });
 
 document.getElementById("btn-close-role-detail").addEventListener("click", () => {
@@ -902,12 +935,22 @@ function applyPhaseChange({ phase, dayNumber, durationMs, round, candidateIds })
 
 function startPhaseTimer(durationMs) {
   clearInterval(phaseInterval);
-  let remaining = Math.floor(durationMs / 1000);
+  const total = Math.max(1, Math.floor(durationMs / 1000));
+  let remaining = total;
   const label = document.getElementById("phase-timer");
-  label.textContent = `${remaining}s`;
+  const ringFg = document.getElementById("timer-ring-fg");
+  const CIRC = 2 * Math.PI * 15.5;
+  function paint() {
+    label.textContent = remaining > 0 ? `${remaining}` : "…";
+    if (ringFg) {
+      ringFg.style.strokeDasharray = String(CIRC);
+      ringFg.style.strokeDashoffset = String(CIRC * (1 - Math.max(0, remaining) / total));
+    }
+  }
+  paint();
   phaseInterval = setInterval(() => {
     remaining -= 1;
-    label.textContent = remaining > 0 ? `${remaining}s` : "...";
+    paint();
     if (remaining <= 0) clearInterval(phaseInterval);
   }, 1000);
 }
@@ -1188,3 +1231,85 @@ socket.on("rematch_reset", () => {
   document.getElementById("announcement-history").textContent = "";
   enterRoomScreen();
 });
+
+
+// --- Paquete 4: carta de rol tapada/revelada ---
+function setRoleCardCovered(covered) {
+  const flip = document.getElementById("role-flip");
+  const hint = document.getElementById("role-reveal-hint");
+  const desc = document.getElementById("role-description");
+  const lover = document.getElementById("role-lover-note");
+  if (!flip) return;
+  flip.classList.toggle("covered", covered);
+  flip.setAttribute("aria-label", covered
+    ? "Carta de rol tapada. Toca para revelar tu rol."
+    : "Tu carta de rol revelada.");
+  if (hint) hint.classList.toggle("hidden", !covered);
+  if (desc) desc.classList.toggle("role-secret-hidden", covered);
+  if (lover && covered) lover.classList.add("role-secret-hidden");
+  else if (lover) lover.classList.remove("role-secret-hidden");
+}
+(function initRoleFlip() {
+  const flip = document.getElementById("role-flip");
+  if (!flip) return;
+  const reveal = () => { if (flip.classList.contains("covered")) setRoleCardCovered(false); };
+  flip.addEventListener("click", reveal);
+  flip.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); reveal(); }
+  });
+})();
+
+// --- Paquete 4: barra inferior Sala / Chat / Mi rol / Reglas ---
+(function initBottomNav() {
+  const byId = (id) => document.getElementById(id);
+  if (byId("nav-sala")) byId("nav-sala").addEventListener("click", () => {
+    document.querySelector(".table-board")?.scrollIntoView({ behavior: "smooth", block: "center" });
+  });
+  if (byId("nav-chat")) byId("nav-chat").addEventListener("click", () => {
+    byId("chat-history-drawer").classList.remove("hidden");
+    const input = byId("chat-input");
+    if (input && !input.disabled) setTimeout(() => input.focus({ preventScroll: true }), 60);
+  });
+  if (byId("nav-rol")) byId("nav-rol").addEventListener("click", () => { if (state.myRole) openMyRole(); });
+  if (byId("nav-reglas")) byId("nav-reglas").addEventListener("click", openRules);
+})();
+
+// --- Paquete 4: PWA instalable ---
+(function initPwa() {
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    });
+  }
+  const btn = document.getElementById("btn-install-app");
+  const guide = document.getElementById("ios-install-guide");
+  if (!btn) return;
+  const isStandalone = window.matchMedia("(display-mode: standalone)").matches
+    || window.navigator.standalone === true;
+  if (isStandalone) return; // ya instalada: sin boton
+  const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent)
+    || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  let deferredPrompt = null;
+  window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    deferredPrompt = e;
+    btn.classList.remove("hidden");
+  });
+  window.addEventListener("appinstalled", () => {
+    btn.classList.add("hidden");
+    if (guide) guide.classList.add("hidden");
+  });
+  if (isIos) btn.classList.remove("hidden"); // iPhone: guia Compartir -> pantalla de inicio
+  btn.addEventListener("click", async () => {
+    if (deferredPrompt) {
+      deferredPrompt.prompt();
+      try { await deferredPrompt.userChoice; } catch (e) { /* cancelado */ }
+      deferredPrompt = null;
+      btn.classList.add("hidden");
+    } else if (guide) {
+      guide.classList.toggle("hidden");
+    }
+  });
+  const closeGuide = document.getElementById("btn-close-ios-guide");
+  if (closeGuide && guide) closeGuide.addEventListener("click", () => guide.classList.add("hidden"));
+})();

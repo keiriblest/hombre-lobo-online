@@ -11,7 +11,24 @@ const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: "*" }, maxHttpBufferSize: 512e3 });
 
 const PORT = process.env.PORT || 3000;
-app.use(express.static(path.join(__dirname, "..", "client")));
+const CLIENT_DIR = path.join(__dirname, "..", "client");
+// PWA (Paquete 4): tipos y cache correctos para manifest, service worker e iconos.
+app.get("/manifest.webmanifest", (req, res) => {
+  res.type("application/manifest+json");
+  res.set("Cache-Control", "public, max-age=3600");
+  res.sendFile(path.join(CLIENT_DIR, "manifest.webmanifest"));
+});
+app.get("/sw.js", (req, res) => {
+  res.type("application/javascript");
+  res.set("Cache-Control", "no-cache");
+  res.set("Service-Worker-Allowed", "/");
+  res.sendFile(path.join(CLIENT_DIR, "sw.js"));
+});
+app.use("/icons", express.static(path.join(CLIENT_DIR, "icons"), {
+  maxAge: "30d", immutable: true,
+  setHeaders: (res) => res.type("image/png"),
+}));
+app.use(express.static(CLIENT_DIR));
 
 const rooms = {};
 
@@ -171,6 +188,8 @@ function publicPlayerList(room) {
   return room.playerList().map((p) => ({
     id: p.id, name: p.name, alive: p.alive, avatar: p.avatar, isBot: p.isBot,
     connected: p.isBot ? true : !!p.connected, isHost: room.hostId === p.id,
+    // El rol del muerto se anuncia (decision de Keiri): se muestra en su ficha gris.
+    deadRoleName: !p.alive && p.role ? p.role.name : null,
   }));
 }
 

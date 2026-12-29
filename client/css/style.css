@@ -773,3 +773,138 @@ body[data-phase="day"] .table-topbar, body[data-phase="voting"] .table-topbar { 
 .end-mvp { font-size: 17px; font-weight: bold; color: #ffd60a; text-align: center; }
 .end-stats { font-size: 13px; color: #cfcfcf; text-align: center; margin-bottom: 8px; line-height: 1.5; }
 .rules-content h4 { margin: 16px 0 8px; color: #ffd60a; }
+
+/* ================= Paquete 4: app instalable + diseño con presencia =================
+   Negro, luna grande, tipografia con caracter en titulos (Georgia del sistema,
+   sin dependencias externas) y limpia en juego. Solo transform/opacity. */
+:root {
+  --ink: #000000; --panel: #101014; --panel-2: #17171e; --line: rgba(245,238,220,.16);
+  --cream: #f5eedd; --muted: #b9b3a4; --blood: #d62828; --gold: #ffd60a;
+  --safe-b: env(safe-area-inset-bottom, 0px); --safe-t: env(safe-area-inset-top, 0px);
+}
+html { -webkit-text-size-adjust: 100%; }
+body {
+  background: #000; color: var(--cream);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  min-height: 100dvh;
+}
+body[data-phase="night"] { background: radial-gradient(120% 90% at 50% 0%, #14142b 0%, #000 62%); }
+body[data-phase="day"], body[data-phase="voting"] { background: radial-gradient(120% 90% at 50% 0%, #3a2a16 0%, #000 65%); }
+h1, h2, .role-card-back-title, .announcement-text-big {
+  font-family: Georgia, "Times New Roman", serif; letter-spacing: .03em;
+}
+.screen { min-height: 100dvh; padding: calc(16px + var(--safe-t)) 16px calc(16px + var(--safe-b)); }
+.card {
+  background: var(--panel); border: 1px solid var(--line); border-radius: 22px;
+  box-shadow: 0 24px 60px rgba(0,0,0,.75); padding: 28px 24px;
+}
+h1 { font-size: 40px; margin: 6px 0 2px; text-align: center; }
+.tagline { text-align: center; color: var(--muted); margin: 0 0 20px; font-style: italic; }
+.moon-hero { display: flex; justify-content: center; padding-top: 6px; }
+.moon-hero-disc {
+  width: 118px; height: 118px; border-radius: 50%; background: var(--cream);
+  box-shadow: 0 0 70px rgba(245,238,220,.5), inset -18px -10px 0 rgba(0,0,0,.10);
+  animation: moon-breathe 5s ease-in-out infinite;
+}
+@keyframes moon-breathe { 0%,100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.035); opacity: .94; } }
+input, select, textarea { font-size: 16px; background: #000; border: 1px solid var(--line); color: var(--cream); border-radius: 12px; }
+button { background: var(--cream); color: #000; border-radius: 999px; font-size: 16px; min-height: 48px; }
+button.secondary { background: var(--panel-2); color: var(--cream); border: 1px solid var(--line); }
+button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focus-visible {
+  outline: 3px solid var(--gold); outline-offset: 2px;
+}
+.hint { color: var(--muted); }
+.player-list li, .composition-box { background: #000; border: 1px solid var(--line); }
+.install-guide { border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin: 10px 0; background: #000; line-height: 1.55; }
+
+/* Carta de rol a pantalla completa: tapada -> tocar para revelar (volteo 3D) */
+#screen-role .card { max-width: 520px; text-align: center; }
+.role-reveal-hint { font-size: 15px; }
+.role-flip { width: min(320px, 82vw); aspect-ratio: 11 / 16; margin: 0 auto; perspective: 1200px; cursor: pointer; }
+.role-flip-inner { position: relative; width: 100%; height: 100%; transform-style: preserve-3d; transition: transform .8s cubic-bezier(.22,.9,.24,1); }
+.role-flip.covered .role-flip-inner { transform: rotateY(180deg); }
+.role-flip .role-card, .role-card-back {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  backface-visibility: hidden; -webkit-backface-visibility: hidden; border-radius: 20px;
+}
+.role-flip .role-card { border: 2px solid var(--line); background: #000; }
+.role-card-back {
+  transform: rotateY(180deg); background: #050508; border: 2px solid var(--line);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
+}
+.role-card-back-moon { width: 104px; height: 104px; border-radius: 50%; background: var(--cream); box-shadow: 0 0 54px rgba(245,238,220,.5); }
+.role-card-back-title { font-size: 28px; color: var(--cream); }
+.role-secret-hidden { visibility: hidden; }
+.role-card-name { font-family: Georgia, serif; font-size: 22px; }
+
+/* Tablero: mesa circular (<=12) / rejilla hibrida (>12) */
+.table-layout { height: 100dvh; max-width: 920px; margin: 0 auto; padding: calc(8px + var(--safe-t)) 10px calc(76px + var(--safe-b)); }
+.table-topbar { background: rgba(16,16,20,.92); border: 1px solid var(--line); border-radius: 16px; }
+.table-board { background: radial-gradient(circle at center, #1d1d28 0%, #000 78%); border: 1px solid var(--line); border-radius: 22px; min-height: 340px; }
+body[data-phase="night"] .table-board { background: radial-gradient(circle at center, #23234a 0%, #000 80%); }
+body[data-phase="day"] .table-board, body[data-phase="voting"] .table-board { background: radial-gradient(circle at center, #5a3d1c 0%, #000 82%); }
+.players-ring.ring-circle { position: relative; display: block; height: min(58dvh, 520px); min-height: 340px; padding: 0; }
+.players-ring.ring-circle::before {
+  content: ""; position: absolute; left: 50%; top: 50%; width: 34%; aspect-ratio: 1;
+  transform: translate(-50%,-50%); border-radius: 50%; background: var(--cream);
+  opacity: .92; box-shadow: 0 0 64px rgba(245,238,220,.45);
+}
+.players-ring.ring-circle .player-token {
+  position: absolute; transform: translate(-50%,-50%); background: transparent; border-color: transparent;
+  width: 84px; padding: 2px;
+}
+.players-ring.ring-grid { display: grid; }
+.player-token { background: rgba(16,16,20,.8); border-radius: 14px; }
+.player-token-avatar-wrapper { width: 54px; height: 54px; border: 2px solid var(--line); background: #000; }
+.player-token.me .player-token-avatar-wrapper { border-color: var(--gold); }
+.player-token-name { font-size: 12px; max-width: 82px; color: var(--cream); text-shadow: 0 1px 4px #000; }
+.player-token.dead { opacity: .55; filter: grayscale(1); }
+.player-token-dead-role { font-size: 10px; color: #cfcfcf; text-align: center; max-width: 82px; }
+.player-token.actionable { border-color: transparent; }
+.player-token.actionable .player-token-avatar-wrapper { border-color: var(--blood); animation: token-glow 1.2s ease-in-out infinite; }
+
+/* Aviso grande de turno + cuenta atras circular */
+.action-banner {
+  background: var(--blood); color: #fff; font-size: 18px; padding: 14px 16px;
+  border-radius: 16px; box-shadow: 0 10px 30px rgba(214,40,40,.35);
+}
+.timer-ring-wrap { position: relative; width: 42px; height: 42px; display: inline-flex; align-items: center; justify-content: center; }
+.timer-ring { position: absolute; inset: 0; transform: rotate(-90deg); }
+.timer-ring circle { fill: none; stroke-width: 3.4; }
+.timer-ring-bg { stroke: rgba(245,238,220,.18); }
+.timer-ring-fg { stroke: var(--cream); stroke-linecap: round; transition: stroke-dashoffset .9s linear; }
+#phase-timer { font-size: 14px; font-weight: 800; }
+
+/* Anuncios y chat sin tapar el tablero */
+.announcement-feed { background: rgba(16,16,20,.94); border: 1px solid var(--line); border-radius: 18px; }
+.chat-bar { background: rgba(16,16,20,.94); border: 1px solid var(--line); border-radius: 16px; }
+.chat-bubble { background: var(--panel-2); }
+.chat-drawer { background: #0a0a0e; border-top: 1px solid var(--line); padding-bottom: calc(16px + var(--safe-b)); max-height: 78dvh; }
+.action-modal-box, .menu-dropdown { background: var(--panel); border: 1px solid var(--line); }
+
+/* Barra inferior Sala / Chat / Mi rol / Reglas */
+.bottom-nav {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 650;
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
+  padding: 8px 10px calc(8px + var(--safe-b));
+  background: rgba(5,5,8,.94); border-top: 1px solid var(--line);
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+}
+.bottom-nav-btn {
+  margin: 0; min-height: 52px; background: transparent; color: var(--cream);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  font-size: 12px; font-weight: 700; border-radius: 14px;
+}
+.bottom-nav-btn span { font-size: 20px; line-height: 1; }
+.bottom-nav-btn:active { background: var(--panel-2); }
+
+@media (max-width: 480px) {
+  .players-ring.ring-circle { height: 52dvh; min-height: 320px; }
+  .player-token-avatar-wrapper { width: 48px; height: 48px; }
+  h1 { font-size: 34px; }
+  .announcement-history { display: none; } /* en iPhone manda el tablero; el historial sigue en el chat */
+}
+@media (prefers-reduced-motion: reduce) {
+  .moon-hero-disc, .action-banner, .player-token.actionable .player-token-avatar-wrapper { animation: none; }
+  .role-flip-inner { transition: none; }
+}
