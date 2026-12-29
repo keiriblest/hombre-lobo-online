@@ -47,6 +47,13 @@ const ROLE_ASSETS = {
   thief:        { emoji: "🥷", color: "#4a4a4a" },
   courtesan:    { emoji: "🎭", color: "#8a2846" },
   bard:         { emoji: "🎵", color: "#e07a5f" },
+  cupid:        { emoji: "💘", color: "#c9184a" },
+  little_girl:  { emoji: "👧", color: "#e07a5f" },
+  raven:        { emoji: "🐦‍⬛", color: "#212121" },
+  piper:        { emoji: "🪈", color: "#5a189a" },
+  white_wolf:   { emoji: "🤍", color: "#6a6a7a" },
+  elder:        { emoji: "🧓", color: "#6a4a3a" },
+  judge:        { emoji: "⚖️", color: "#4a4a6a" },
 };
 
 function getRoleImageFileName(roleId) {

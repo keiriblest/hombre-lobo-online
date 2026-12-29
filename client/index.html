@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <title>Hombre Lobo Online</title>
-<meta name="description" content="Juego de Hombre Lobo online estilo Mafia: salas privadas, chat en vivo y 26 roles." />
+<meta name="description" content="Juego de Hombre Lobo online estilo Mafia: salas privadas, chat en vivo y 33 roles." />
 <meta name="theme-color" content="#000000" />
 <link rel="manifest" href="/manifest.webmanifest" />
 <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
@@ -73,6 +73,23 @@
       </select>
     </div>
     <p class="hint">Ritmo: <span id="timer-preset-label">Normal</span></p>
+
+    <div id="game-mode-row" class="hidden">
+      <label for="select-game-mode" class="hint">Modo de partida:</label>
+      <select id="select-game-mode">
+        <option value="">Automático según jugadores</option>
+        <option value="clasica">Clásica (4-7)</option>
+        <option value="pueblo">Pueblo completo (8-12)</option>
+        <option value="caos">Caos (13-20)</option>
+        <option value="personalizada">Personalizada (elige roles)</option>
+      </select>
+    </div>
+    <p class="hint">Modo: <span id="game-mode-label">Automático</span></p>
+    <div id="custom-roles-box" class="custom-roles-box hidden">
+      <h3>Roles de la Personalizada</h3>
+      <p class="hint">Activa o desactiva roles. Debe haber al menos un lobo que mate y equilibrio en puntos.</p>
+      <div id="custom-roles" class="custom-roles"></div>
+    </div>
 
     <div class="composition-box">
       <h3>Composición de la partida</h3>
@@ -157,6 +174,7 @@
     </div>
 
     <div id="vote-pending" class="vote-pending hidden"></div>
+    <button id="btn-judge-annul" class="judge-annul hidden">⚖️ Juez: anular esta votación</button>
     <div id="action-banner" class="action-banner hidden">
       <span id="action-banner-text"></span>
     </div>
@@ -226,6 +244,8 @@
     <p><strong>Objetivo:</strong> el pueblo debe encontrar y linchar a todos los malos. Los malos ganan si igualan o superan en número a los buenos vivos (sin contar al Bufón).</p>
     <p><strong>Cómo actuar:</strong> toca el avatar de un jugador en el tablero para votar, atacar o usar tu habilidad sobre esa persona, según la fase y tu rol.</p>
     <p><strong>Fases:</strong> preparación para ver tu rol → primera votación → noche (habilidades en privado) → amanecer con resumen y rol del muerto anunciado → debate → votación. Si hay empate, segunda ronda corta solo entre los empatados; si vuelve a empatar, nadie muere.</p>
+    <p><strong>Modos:</strong> Clásica (4-7, pocos especiales), Pueblo completo (8-12), Caos (13-20, todo entra) y Personalizada (el anfitrión elige los roles). Los equipos se arman parejos en puntos de poder, no solo en número.</p>
+    <p><strong>Orden nocturno:</strong> primero bloqueos, luego protecciones y vínculos, después investigaciones y por último muertes y efectos. Da igual quién toque primero: un bloqueo tardío sigue bloqueando.</p>
     <p><strong>Chats:</strong> público para todos; los malos tienen chat de manada y los Amantes el suyo. Los muertos y espectadores miran sin hablar con los vivos.</p>
     <div id="rules-roles"></div>
   </div>

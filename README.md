@@ -1,7 +1,7 @@
 # Hombre Lobo Online
 
 Juego de fiesta estilo Mafia/Hombre Lobo, jugable en tiempo real con salas privadas,
-chat publico, chat privado de lobos y **27 roles completos**.
+chat publico, chat privado de lobos y **33 roles completos**.
 
 Inspirado en [Hombre Lobo de Plato](https://platoapp.com/es/juegos/hombre-lobo).
 
@@ -32,8 +32,21 @@ Inspirado en [Hombre Lobo de Plato](https://platoapp.com/es/juegos/hombre-lobo).
 5. Fases automaticas: Noche (45s) -> Dia/Debate (90s) -> Votacion (30s) -> repite.
 6. Gana el pueblo si eliminan a todos los lobos. Ganan los lobos si igualan o superan
    en numero a los jugadores del pueblo vivos. El Jester solo gana si es eliminado.
+7. Modos de partida (los elige el anfitrion en la sala): Clasica (4-7, pocos
+   especiales), Pueblo completo (8-12), Caos (13-20, todo entra) y Personalizada
+   (roles activables/desactivables con validacion en servidor). Los equipos se
+   arman parejos en puntos de poder por rol, no solo en numero. La noche se
+   resuelve por fases: bloqueos, protecciones, investigaciones, muertes, efectos.
 
-## Los 27 roles (nombres en ingles en el codigo)
+Roles nuevos del paquete 5: Cupido (elige a los Amantes la primera noche; sin
+Cupido el vinculo sigue apareciendo al azar con 8+), Nina pequena (espia el bando
+con riesgo de ser descubierta), Cuervo (+2 votos a su marcado), Flautista
+(encanta y gana en solitario), Lobo blanco (elimina a otro malo en noches
+alternas y gana si queda ultimo), Anciano (sobrevive al primer ataque nocturno;
+si lo linchan, las habilidades buenas se anulan la noche siguiente) y Juez
+(anula una votacion una vez por partida).
+
+## Los 33 roles
 
 ### Bando de los lobos (9 roles)
 
@@ -82,7 +95,7 @@ hombre-lobo-online/
 │   ├── index.js         # Servidor Express + Socket.IO, fases, resolucion nocturna y bots
 │   ├── gameState.js      # Clase Room, pool de roles, gestion de bots y avatares
 │   └── roles/
-│       ├── index.js      # Registro central de los 27 roles
+│       ├── index.js      # Registro central de los 33 roles
 │       └── *.js           # Un archivo por rol (id y nombre en ingles, descripcion en español)
 └── client/
     ├── index.html

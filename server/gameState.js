@@ -2,46 +2,156 @@
 const crypto = require("crypto");
 const { ROLES, EVIL_ROLE_IDS, GOOD_ROLE_IDS } = require("./roles");
 
-// Roles "locos" que desbalancean partidas pequenas: solo entran con 10+ jugadores.
-const CRAZY_GOOD_ROLE_IDS = ["jester", "king", "lycan"];
-const EVIL_KILLER_IDS = ["werewolf", "alpha_wolf"];
-
-function buildRolePool(nPlayers, evilRatio = 0.3) {
-  const nEvil = Math.max(1, Math.round(nPlayers * evilRatio));
-  const nGood = nPlayers - nEvil;
-
-  // Malos: siempre al menos un lobo que mate de noche; en partidas grandes,
-  // al menos la mitad de los malos son lobos (werewolf/alpha) y el resto especiales.
-  const nKillers = Math.max(1, Math.ceil(nEvil / 2));
-  const chosenEvil = ["werewolf"];
-  const killerPool = shuffle(["alpha_wolf", "werewolf", "werewolf", "werewolf"]);
-  while (chosenEvil.length < nKillers) chosenEvil.push(killerPool.pop());
-  const evilSpecials = shuffle(EVIL_ROLE_IDS.filter((id) => !EVIL_KILLER_IDS.includes(id)));
-  while (chosenEvil.length < nEvil) {
-    chosenEvil.push(evilSpecials.length ? evilSpecials.pop() : "werewolf");
-  }
-
-  // Buenos: Seer y Doctor garantizados, Aldeanos de relleno siempre, y el
-  // resto especiales (sin repetir). Los roles locos solo con 10+ jugadores.
-  const chosenGood = ["seer", "doctor"].slice(0, nGood);
-  const nVillagers = Math.min(Math.max(1, Math.floor(nGood / 3)), Math.max(0, nGood - chosenGood.length));
-  for (let i = 0; i < nVillagers; i++) chosenGood.push("villager");
-  const goodSpecials = shuffle(GOOD_ROLE_IDS.filter((id) =>
-    !["seer", "doctor"].includes(id) &&
-    (nPlayers >= 10 || !CRAZY_GOOD_ROLE_IDS.includes(id))));
-  while (chosenGood.length < nGood) {
-    chosenGood.push(goodSpecials.length ? goodSpecials.pop() : "villager");
-  }
-
-  return shuffle(chosenEvil.concat(chosenGood.slice(0, nGood)));
+// --- Paquete 5: modos de partida, puntos de poder y composiciones ---
+// Puntos de poder por rol: el servidor arma equipos parejos en puntos ademas
+// de contar cabezas (~30 % de malos). Objetivo: que los malos sumen en torno
+// al 36-42 % de los puntos totales segun el modo (son menos, pero coordinados).
+const ROLE_POWER = {
+  villager: 1, seer: 4, doctor: 4, knight: 3, princess: 3, hunter: 3,
+  necromancer: 4, king: 3, jester: 2, lycan: 2, mayor: 2, assassin: 4,
+  town_crier: 2, druid: 2, mystic: 5, thief: 3, courtesan: 2, bard: 5,
+  cupid: 2, little_girl: 3, raven: 3, piper: 5, elder: 3, judge: 4,
+  werewolf: 5, alpha_wolf: 6, vampire: 4, witch: 3, siren: 3,
+  shapeshifter: 3, nightmare: 4, wolf_shaman: 3, white_wolf: 7,
+};
+const EVIL_KILLER_IDS = ["werewolf", "alpha_wolf", "white_wolf"];
+// Minimo de jugadores para que un rol pueda entrar (equilibrio).
+const ROLE_MIN_PLAYERS = {
+  cupid: 8, piper: 10, white_wolf: 10, jester: 10, king: 10, lycan: 10,
+  judge: 8, little_girl: 6, elder: 5, raven: 6, necromancer: 8, assassin: 8,
+};
+const GAME_MODES = {
+  clasica: {
+    label: "Clásica", minPlayers: 4, maxPlayers: 7, evilRatio: 0.25, targetEvilShare: 0.36,
+    goodPool: ["seer", "doctor", "hunter", "mayor", "elder", "raven", "little_girl", "knight", "princess", "town_crier", "druid", "thief", "courtesan"],
+    evilPool: ["werewolf", "alpha_wolf", "nightmare", "vampire", "shapeshifter"],
+  },
+  pueblo: {
+    label: "Pueblo completo", minPlayers: 8, maxPlayers: 12, evilRatio: 0.3, targetEvilShare: 0.40,
+    goodPool: GOOD_ROLE_IDS.filter((id) => !["piper"].includes(id)),
+    evilPool: EVIL_ROLE_IDS.filter((id) => id !== "white_wolf"),
+  },
+  caos: {
+    label: "Caos", minPlayers: 13, maxPlayers: 20, evilRatio: 0.32, targetEvilShare: 0.42,
+    goodPool: [...GOOD_ROLE_IDS],
+    evilPool: [...EVIL_ROLE_IDS],
+  },
+  personalizada: {
+    label: "Personalizada", minPlayers: 4, maxPlayers: 20, evilRatio: 0.3, targetEvilShare: 0.40,
+    goodPool: [...GOOD_ROLE_IDS],
+    evilPool: [...EVIL_ROLE_IDS],
+  },
+};
+function recommendedMode(nPlayers) {
+  if (nPlayers <= 7) return "clasica";
+  if (nPlayers <= 12) return "pueblo";
+  return "caos";
 }
-
 function shuffle(arr) {
   for (let i = arr.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [arr[i], arr[j]] = [arr[j], arr[i]];
   }
   return arr;
+}
+function poolPower(pool) {
+  return pool.reduce((sum, id) => sum + (ROLE_POWER[id] || 1), 0);
+}
+function evilShare(pool) {
+  const total = poolPower(pool);
+  if (!total) return 0;
+  const evil = pool.filter((id) => ROLES[id].team === "evil")
+    .reduce((sum, id) => sum + (ROLE_POWER[id] || 1), 0);
+  return evil / total;
+}
+
+// Una composicion candidata para un modo. Devuelve null si el pool permitido
+// no da para armarla (p. ej. personalizada sin lobos que maten).
+function buildCandidate(nPlayers, mode, enabledRoles) {
+  const cfg = GAME_MODES[mode];
+  const allowed = (id) => (nPlayers >= (ROLE_MIN_PLAYERS[id] || 4)) &&
+    (!enabledRoles || enabledRoles.has(id));
+  const nEvil = Math.max(1, Math.round(nPlayers * cfg.evilRatio));
+  const nGood = nPlayers - nEvil;
+  if (nGood < 1) return null;
+
+  const evilPool = cfg.evilPool.filter(allowed);
+  const killers = evilPool.filter((id) => EVIL_KILLER_IDS.includes(id));
+  if (killers.length === 0) return null;
+  const nKillers = Math.max(1, Math.ceil(nEvil / 2));
+  const chosenEvil = [];
+  // Siempre al menos un Hombre Lobo clasico si esta permitido; si no, otro asesino.
+  chosenEvil.push(killers.includes("werewolf") ? "werewolf" : shuffle([...killers])[0]);
+  const killerBag = shuffle(["alpha_wolf", "white_wolf", "werewolf", "werewolf", "werewolf"]
+    .filter((id) => killers.includes(id)));
+  while (chosenEvil.length < nKillers) {
+    chosenEvil.push(killerBag.length ? killerBag.pop() : "werewolf");
+    if (!killers.includes(chosenEvil[chosenEvil.length - 1])) return null;
+  }
+  const evilSpecials = shuffle(evilPool.filter((id) => !EVIL_KILLER_IDS.includes(id)));
+  while (chosenEvil.length < nEvil) {
+    if (evilSpecials.length) chosenEvil.push(evilSpecials.pop());
+    else if (killers.includes("werewolf")) chosenEvil.push("werewolf");
+    else return null;
+  }
+
+  const goodPool = cfg.goodPool.filter(allowed);
+  const chosenGood = [];
+  ["seer", "doctor"].forEach((id) => {
+    if (goodPool.includes(id) && chosenGood.length < nGood) chosenGood.push(id);
+  });
+  const villagersAllowed = !enabledRoles || enabledRoles.has("villager");
+  const nVillagers = villagersAllowed
+    ? Math.min(Math.max(1, Math.floor(nGood / 3)), Math.max(0, nGood - chosenGood.length))
+    : 0;
+  for (let i = 0; i < nVillagers; i++) chosenGood.push("villager");
+  const goodSpecials = shuffle(goodPool.filter((id) => !["seer", "doctor"].includes(id)));
+  while (chosenGood.length < nGood) {
+    if (goodSpecials.length) chosenGood.push(goodSpecials.pop());
+    else if (villagersAllowed) chosenGood.push("villager");
+    else return null;
+  }
+  return chosenEvil.concat(chosenGood.slice(0, nGood));
+}
+
+// Genera muchas candidatas y elige al azar entre las parejas en puntos
+// (dentro de una tolerancia), para no repetir siempre la misma composicion.
+function buildRolePool(nPlayers, mode = "pueblo", enabledRoles = null) {
+  const cfg = GAME_MODES[mode] || GAME_MODES.pueblo;
+  const balanced = [];
+  let best = null;
+  let bestScore = Infinity;
+  for (let i = 0; i < 400; i++) {
+    const candidate = buildCandidate(nPlayers, mode, enabledRoles);
+    if (!candidate) return null;
+    const score = Math.abs(evilShare(candidate) - cfg.targetEvilShare);
+    if (score < bestScore) { bestScore = score; best = candidate; }
+    if (score <= 0.025 && balanced.length < 60) balanced.push(candidate);
+  }
+  const chosen = balanced.length
+    ? balanced[Math.floor(Math.random() * balanced.length)]
+    : best;
+  return chosen ? shuffle(chosen) : null;
+}
+
+// Validacion de la Personalizada: minimos claros o mensaje de error.
+function validateCustomSelection(nPlayers, enabledRoles) {
+  const enabled = enabledRoles || new Set(Object.keys(ROLES)); // null = todos
+  const killers = EVIL_KILLER_IDS.filter((id) => enabled.has(id) && nPlayers >= (ROLE_MIN_PLAYERS[id] || 4));
+  if (killers.length === 0) {
+    return "La Personalizada necesita al menos un lobo que mate de noche (Hombre Lobo, Lobo Alfa o Lobo blanco con 10+ jugadores).";
+  }
+  const evilEnabled = EVIL_ROLE_IDS.filter((id) => enabled.has(id)).length;
+  const goodEnabled = GOOD_ROLE_IDS.filter((id) => enabled.has(id)).length + (enabled.has("villager") ? 1 : 0);
+  if (evilEnabled === 0) return "Activa al menos un rol malo.";
+  if (goodEnabled === 0) return "Activa al menos un rol bueno o el Aldeano.";
+  const pool = buildRolePool(nPlayers, "personalizada", enabled);
+  if (!pool) return "Con esos roles no se puede armar una partida para " + nPlayers + " jugadores. Activa mas roles (el Aldeano ayuda a rellenar).";
+  const share = evilShare(pool);
+  if (share < 0.22 || share > 0.55) {
+    return "Esos roles quedan muy desequilibrados en puntos (malos al " + Math.round(share * 100) + " %). Ajusta la seleccion.";
+  }
+  return null;
 }
 
 const BOT_NAMES = [
@@ -56,6 +166,14 @@ class Room {
     this.players = {};
     this.spectators = {};
     this.timerPreset = "normal";
+    // Paquete 5: modo de partida (null = automatico segun tamano) y roles
+    // activados en la Personalizada (null = todos).
+    this.gameMode = null;
+    this.customRoles = null;
+    this.nightCount = 0;
+    this.enchantedIds = new Set();
+    this.ravenMarkId = null;
+    this.elderShieldUsed = false;
     this.phaseEndsAt = null;
     this.cleanupTimer = null;
     this.hostMigrationTimer = null;
@@ -169,6 +287,10 @@ class Room {
     this.mvp = null;
     this.phase = "lobby";
     this.dayNumber = 0;
+    this.nightCount = 0;
+    this.enchantedIds = new Set();
+    this.ravenMarkId = null;
+    this.elderShieldUsed = false;
     this.deadPlayers = {};
     this.nightState = {};
     this.dayState = {};
@@ -184,30 +306,78 @@ class Room {
     Object.values(this.players).forEach((p) => { p.alive = true; p.role = null; });
   }
 
+  effectiveMode() {
+    const n = this.playerList().length;
+    return this.gameMode || recommendedMode(n);
+  }
+
+  // Error de configuracion que impide empezar (o null si todo esta bien).
+  compositionError() {
+    const n = this.playerList().length;
+    if (n < 4) return "Hacen falta al menos 4 jugadores.";
+    const mode = this.effectiveMode();
+    const cfg = GAME_MODES[mode];
+    if (this.gameMode && (n < cfg.minPlayers || n > cfg.maxPlayers)) {
+      return `El modo ${cfg.label} es para ${cfg.minPlayers}-${cfg.maxPlayers} jugadores y sois ${n}. Cambia de modo o ajusta la sala.`;
+    }
+    if (mode === "personalizada") {
+      return validateCustomSelection(n, this.customRoles ? new Set(this.customRoles) : null);
+    }
+    return null;
+  }
+
   ensureComposition() {
     const n = this.playerList().length;
     if (n < 4) { this.compositionPool = null; return null; }
-    if (!this.compositionPool || this.compositionPool.length !== n) {
-      this.compositionPool = buildRolePool(n);
+    if (this.compositionError()) { this.compositionPool = null; return null; }
+    const mode = this.effectiveMode();
+    const key = mode + ":" + n + ":" + (mode === "personalizada" ? [...(this.customRoles || [])].sort().join(",") : "");
+    if (!this.compositionPool || this.compositionPool.length !== n || this._compositionKey !== key) {
+      this.compositionPool = buildRolePool(n, mode,
+        mode === "personalizada" && this.customRoles ? new Set(this.customRoles) : null);
+      this._compositionKey = key;
     }
     return this.compositionPool;
   }
 
   // Solo conteos por rol: nunca el orden del pool ni quien tiene cada rol.
   compositionSummary() {
-    const pool = this.ensureComposition();
-    if (!pool) return null;
+    const n = this.playerList().length;
+    const mode = this.effectiveMode();
+    const error = n >= 4 ? this.compositionError() : null;
+    const pool = error ? null : this.ensureComposition();
+    const base = {
+      mode, modeLabel: GAME_MODES[mode].label,
+      selectedMode: this.gameMode, // null = automatico
+      recommendedMode: recommendedMode(n),
+      customRoles: this.customRoles,
+      error,
+      catalog: Object.values(ROLES).map((r) => ({
+        roleId: r.id, name: r.name, team: r.team,
+        power: ROLE_POWER[r.id] || 1, minPlayers: ROLE_MIN_PLAYERS[r.id] || 4,
+      })).sort((a, b) => (a.team === b.team ? a.name.localeCompare(b.name) : a.team === "evil" ? -1 : 1)),
+    };
+    if (!pool) return { ...base, playerCount: n, evilCount: 0, goodCount: 0, roles: [], loversPossible: false };
     const counts = {};
     pool.forEach((id) => { counts[id] = (counts[id] || 0) + 1; });
     const roles = Object.entries(counts).map(([roleId, count]) => ({
       roleId, name: ROLES[roleId].name, team: ROLES[roleId].team, count,
+      power: ROLE_POWER[roleId] || 1,
     })).sort((a, b) => (a.team === b.team ? a.name.localeCompare(b.name) : a.team === "evil" ? -1 : 1));
+    const evilPoints = roles.filter((r) => r.team === "evil").reduce((sum, r) => sum + r.power * r.count, 0);
+    const goodPoints = roles.filter((r) => r.team !== "evil").reduce((sum, r) => sum + r.power * r.count, 0);
     return {
+      ...base,
       playerCount: pool.length,
-      evilCount: roles.filter((r) => r.team === "evil").reduce((n, r) => n + r.count, 0),
-      goodCount: roles.filter((r) => r.team === "good").reduce((n, r) => n + r.count, 0),
+      evilCount: roles.filter((r) => r.team === "evil").reduce((sum, r) => sum + r.count, 0),
+      goodCount: roles.filter((r) => r.team !== "evil").reduce((sum, r) => sum + r.count, 0),
+      evilPoints, goodPoints,
+      evilShare: Math.round((evilPoints / Math.max(1, evilPoints + goodPoints)) * 100),
       roles,
-      loversPossible: pool.length >= 8,
+      // Con Cupido en la composicion, los Amantes los elige el la primera
+      // noche; sin Cupido, vinculo al azar con 8+ (50 %), como antes.
+      loversPossible: pool.includes("cupid") || pool.length >= 8,
+      cupidInGame: pool.includes("cupid"),
     };
   }
 
@@ -224,7 +394,10 @@ class Room {
       this.players[id].role = ROLES[roleId];
     });
 
-    if (this.loversEnabled && ids.length >= 8 && Math.random() < 0.5) {
+    // Sin Cupido en la partida: vinculo de Amantes al azar (8+, 50 %), como
+    // antes. Con Cupido, los elige el la primera noche y no hay sorteo.
+    const cupidInGame = pool.includes("cupid");
+    if (!cupidInGame && this.loversEnabled && ids.length >= 8 && Math.random() < 0.5) {
       const shuffledIds = shuffle([...ids]);
       const pairA = shuffledIds[0];
       const pairB = shuffledIds[1];
@@ -250,6 +423,16 @@ class Room {
       courtesanTarget: null,
       revivedPlayerId: null,
       deaths: [],
+      // Paquete 5: intenciones nocturnas (se resuelven por fases, no por
+      // orden de llegada) y efectos nuevos.
+      intents: {},
+      partialActions: {},
+      actedPlayerIds: new Set(),
+      ravenMarkId: null,
+      cupidPair: null,
+      piperCharmedIds: [],
+      littleGirlCaughtId: null,
+      elderCurseActive: this.nightState ? this.nightState.elderCurseActive : false,
     };
   }
 
@@ -276,8 +459,18 @@ class Room {
   }
 
   checkWinCondition() {
+    const alive = this.alivePlayers();
+    // Flautista: gana en solitario si todos los demas vivos estan encantados.
+    const piper = alive.find((p) => p.role.id === "piper");
+    if (piper && alive.length > 1 && alive.every((p) => p.id === piper.id || this.enchantedIds.has(p.id))) {
+      return "piper";
+    }
+    // Lobo blanco: gana en solitario si es el ultimo lobo y quedan dos.
+    const white = alive.find((p) => p.role.id === "white_wolf");
+    if (white && alive.length === 2 && this.wolvesAlive().length === 1) {
+      return "white_wolf";
+    }
     if (this.lovePairs.length > 0) {
-      const alive = this.alivePlayers();
       if (alive.length === 2) {
         const pair = this.lovePairs[0];
         const aliveIds = alive.map((p) => p.id);
@@ -323,4 +516,4 @@ class Room {
   }
 }
 
-module.exports = { Room, buildRolePool };
+module.exports = { Room, buildRolePool, GAME_MODES, ROLE_POWER, ROLE_MIN_PLAYERS, recommendedMode, validateCustomSelection, evilShare };

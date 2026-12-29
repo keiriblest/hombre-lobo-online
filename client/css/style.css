@@ -908,3 +908,31 @@ body[data-phase="day"] .table-board, body[data-phase="voting"] .table-board { ba
   .moon-hero-disc, .action-banner, .player-token.actionable .player-token-avatar-wrapper { animation: none; }
   .role-flip-inner { transition: none; }
 }
+
+/* Paquete 5: modos, Personalizada y Juez */
+#select-game-mode {
+  width: 100%; padding: 12px; margin: 8px 0; border-radius: 12px;
+  border: 1px solid var(--line); background: #000; color: var(--cream); font-size: 16px;
+}
+.custom-roles-box {
+  margin: 12px 0; padding: 12px; border-radius: 12px;
+  background: #000; border: 1px solid var(--line); text-align: left;
+}
+.custom-roles-box.hidden { display: none; }
+.custom-roles {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px;
+  max-height: 300px; overflow-y: auto;
+}
+.custom-role {
+  display: flex; align-items: center; gap: 6px; font-size: 13px;
+  padding: 7px 9px; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--panel-2); cursor: pointer;
+}
+.custom-role.evil { border-color: rgba(214,40,40,.55); }
+.custom-role input { width: 18px; height: 18px; accent-color: var(--gold); flex: none; }
+.judge-annul {
+  width: 100%; margin-bottom: 8px; padding: 12px; border-radius: 12px;
+  background: #3a2a1a; border: 1px solid var(--gold); color: var(--cream);
+  font-size: 15px; font-weight: bold; cursor: pointer;
+}
+.judge-annul.hidden { display: none; }
